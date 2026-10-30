@@ -401,6 +401,7 @@ struct config {
         bool box_drawing_solid_shades;
         bool font_monospace_warn;
         bool sixel;
+        bool kitty_graphics;  /* Carbonian: the kitty graphics protocol (kitty-graphics.c) */
         enum { SHM_8_BIT, SHM_10_BIT } surface_bit_depth;
     } tweak;
 

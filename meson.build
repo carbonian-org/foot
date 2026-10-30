@@ -132,6 +132,8 @@ math = cc.find_library('m')
 threads = [dependency('threads'), cc.find_library('stdthreads', required: false)]
 libepoll = dependency('epoll-shim', required: false)
 pixman = dependency('pixman-1')
+libpng = dependency('libpng')
+zlib = dependency('zlib')
 wayland_protocols = dependency('wayland-protocols', version: '>=1.41',
                                fallback: 'wayland-protocols',
                                default_options: ['tests=false'])
@@ -249,6 +251,7 @@ vtlib = static_library(
   'cursor-shape.c', 'cursor-shape.h',
   'csi.c', 'csi.h',
   'dcs.c', 'dcs.h',
+  'kitty-graphics.c', 'kitty-graphics.h',
   'macros.h',
   'osc.c', 'osc.h',
   'sixel.c', 'sixel.h',
@@ -256,7 +259,7 @@ vtlib = static_library(
   builtin_terminfo, emoji_variation_sequences, srgb_funcs,
   wl_proto_src + wl_proto_headers,
   version,
-  dependencies: [libepoll, pixman, fcft, tllist, wayland_client, xkb, utf8proc],
+  dependencies: [libepoll, pixman, libpng, zlib, fcft, tllist, wayland_client, xkb, utf8proc],
   link_with: [common, misc],
 )
 

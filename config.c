@@ -2773,6 +2773,9 @@ parse_section_tweak(struct context *ctx)
     else if (streq(key, "sixel"))
         return value_to_bool(ctx, &conf->tweak.sixel);
 
+    else if (streq(key, "kitty-graphics"))
+        return value_to_bool(ctx, &conf->tweak.kitty_graphics);
+
     else if (streq(key, "bold-text-in-bright-amount"))
         return value_to_float(ctx, &conf->bold_in_bright.amount);
 
@@ -3428,6 +3431,7 @@ config_load(struct config *conf, const char *conf_path,
             .box_drawing_solid_shades = true,
             .font_monospace_warn = true,
             .sixel = true,
+            .kitty_graphics = false,
             .surface_bit_depth = 8,
         },
 
