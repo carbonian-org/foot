@@ -301,6 +301,14 @@ struct vt {
         void (*put_handler)(struct terminal *term, uint8_t c);
         void (*unhook_handler)(struct terminal *term);
     } dcs;
+
+    /* APC string (the kitty graphics protocol) */
+    struct {
+        uint8_t *data;
+        size_t size;
+        size_t idx;
+        bool overflow;
+    } apc;
 };
 
 enum cursor_origin { ORIGIN_ABSOLUTE, ORIGIN_RELATIVE };
@@ -792,6 +800,8 @@ struct terminal {
         unsigned max_width;     /* Maximum image width, in pixels */
         unsigned max_height;    /* Maximum image height, in pixels */
     } sixel;
+
+    struct kitty_graphics *kitty_graphics;  /* kitty-graphics.c; NULL until used */
 
     struct {
         url_list_t list;

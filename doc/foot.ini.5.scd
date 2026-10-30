@@ -2112,6 +2112,19 @@ any of these options.
 
 *dim-amount*
 	Amount by which dimmed text is darkened. Default: _1.5_.
+*kitty-graphics*
+	Boolean. When enabled, foot draws pictures sent with the kitty
+	graphics protocol (APC _G_ ... ST): PNG (_f=100_) or raw RGB/RGBA
+	(_f=24_, _f=32_, optionally zlib-compressed with _o=z_), sent
+	directly (_t=d_) in one piece or in chunks (_m=1_). _a=T_ transmits
+	and places a picture at the cursor, _a=t_ transmits and keeps it for
+	a later _a=p_ (by its id, _i_), _a=q_ checks support, _a=d_ forgets
+	kept pictures. _c_ and _r_ fit the picture into that many columns and
+	rows, keeping its aspect ratio; _C=1_ leaves the cursor where it was.
+	A placed picture behaves as a sixel image: it scrolls with the text
+	and is kept in the scrollback. Not supported yet: unicode
+	placeholders (_U=1_), picture numbers (_I_), files and shared memory
+	as the medium, animation. Default: _no_
 
 *bold-text-in-bright-amount*
 	Amount by which bold fonts are brightened when

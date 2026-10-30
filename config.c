@@ -2990,6 +2990,8 @@ parse_section_tweak(struct context *ctx)
 
     else if (streq(key, "dim-amount"))
         return value_to_float(ctx, &conf->dim.amount);
+    else if (streq(key, "kitty-graphics"))
+        return value_to_bool(ctx, &conf->tweak.kitty_graphics);
 
     else if (streq(key, "bold-text-in-bright-amount"))
         return value_to_float(ctx, &conf->bold_in_bright.amount);
@@ -3675,6 +3677,7 @@ config_load(struct config *conf, const char *conf_path,
             .surface_bit_depth = SHM_BITS_AUTO,
             .min_stride_alignment = 256,
             .preapply_damage = true,
+            .kitty_graphics = false,
         },
 
         .touch = {

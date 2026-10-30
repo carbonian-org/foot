@@ -38,6 +38,7 @@
 #include "render.h"
 #include "selection.h"
 #include "shm.h"
+#include "kitty-graphics.h"
 #include "sixel.h"
 #include "slave.h"
 #include "spawn.h"
@@ -1940,6 +1941,8 @@ term_destroy(struct terminal *term)
         notify_icon_free(&term->notification_icons[i]);
 
     sixel_fini(term);
+    kitty_graphics_fini(term);
+    free(term->vt.apc.data);
 
     term_ime_reset(term);
 
@@ -2137,6 +2140,8 @@ term_reset(struct terminal *term, bool hard)
 
     free(term->vt.osc8.uri);
     free(term->vt.osc.data);
+    free(term->vt.apc.data);
+    kitty_graphics_fini(term);
 
     term->vt = (struct vt){
         .state = 0,     /* STATE_GROUND */
