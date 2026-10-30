@@ -13,7 +13,9 @@
 #define LOG_ENABLE_DBG 0
 #include "log.h"
 #include "base64.h"
+#include "composed.h"
 #include "debug.h"
+#include "kitty-diacritics.h"
 #include "render.h"
 #include "sixel.h"
 #include "srgb.h"
@@ -51,6 +53,17 @@ struct picture {
     int height;
     uint32_t *argb;           /* premultiplied a8r8g8b8 */
     bool opaque;
+
+    /* A virtual placement (U=1): the cells its unicode placeholders cover */
+    bool virtual_placement;
+    unsigned vcols, vrows;
+
+    /* The picture fitted into vcols x vrows cells of the cell size it was
+     * made for; made when a placeholder is first drawn. Only the pixels
+     * are shared: each render worker wraps them in a pixman image of its
+     * own, as pixman images are not safe to use from several threads */
+    uint32_t *scaled_data;
+    int scaled_cell_width, scaled_cell_height;
 };
 
 struct kitty_graphics {
@@ -80,15 +93,28 @@ picture_bytes(const struct picture *pic)
 }
 
 static void
+picture_free(struct picture *pic)
+{
+    free(pic->scaled_data);
+    free(pic->argb);
+}
+
+/* Forget a picture (id 0: all); true if one had placeholders to redraw */
+static bool
 forget(struct kitty_graphics *k, unsigned id)
 {
+    bool redraw = false;
+
     tll_foreach(k->pictures, it) {
         if (id == 0 || it->item.id == id) {
+            redraw |= it->item.virtual_placement;
             k->stored -= picture_bytes(&it->item);
-            free(it->item.argb);
+            picture_free(&it->item);
             tll_remove(k->pictures, it);
         }
     }
+
+    return redraw;
 }
 
 void
@@ -338,46 +364,18 @@ decode(const struct terminal *term, const struct command *cmd,
 }
 
 /*
- * The pixels to place: the picture as it is, or scaled into c x r
- * cells. With one of c and r the other follows the aspect ratio; with
- * both the picture is letterboxed (centred, transparent around it).
+ * The picture scaled into box_w x box_h pixels, keeping its aspect
+ * ratio: centred, transparent around it. Sets *opaque when it fills the
+ * box and has no transparency.
  */
 static uint32_t *
-fitted(const struct terminal *term, const struct command *cmd,
-       const struct picture *pic, int *width, int *height, bool *opaque)
+scale_into(const struct picture *pic, int box_w, int box_h, bool *opaque)
 {
-    const size_t stride = (size_t)pic->width * sizeof(uint32_t);
-
-    if (cmd->cols == 0 && cmd->rows == 0) {
-        uint32_t *copy = xmalloc(stride * pic->height);
-        memcpy(copy, pic->argb, stride * pic->height);
-        *width = pic->width;
-        *height = pic->height;
-        *opaque = pic->opaque;
-        return copy;
-    }
-
     const double pw = pic->width, ph = pic->height;
-    int box_w, box_h, w, h;
-
-    if (cmd->rows == 0) {
-        box_w = w = cmd->cols * term->cell_width;
-        box_h = h = max(1, (int)(ph * w / pw + 0.5));
-    } else if (cmd->cols == 0) {
-        box_h = h = cmd->rows * term->cell_height;
-        box_w = w = max(1, (int)(pw * h / ph + 0.5));
-    } else {
-        box_w = cmd->cols * term->cell_width;
-        box_h = cmd->rows * term->cell_height;
-        const double scale = min(box_w / pw, box_h / ph);
-        w = max(1, (int)(pw * scale + 0.5));
-        h = max(1, (int)(ph * scale + 0.5));
-    }
-
-    box_w = min(box_w, (int)term->sixel.max_width);
-    box_h = min(box_h, (int)term->sixel.max_height);
-    w = min(w, box_w);
-    h = min(h, box_h);
+    const double scale = min(box_w / pw, box_h / ph);
+    const int w = min(box_w, max(1, (int)(pw * scale + 0.5)));
+    const int h = min(box_h, max(1, (int)(ph * scale + 0.5)));
+    const size_t stride = (size_t)pic->width * sizeof(uint32_t);
 
     uint32_t *out = xcalloc((size_t)box_w * box_h, sizeof(uint32_t));
     pixman_image_t *src = pixman_image_create_bits_no_clear(
@@ -386,10 +384,10 @@ fitted(const struct terminal *term, const struct command *cmd,
         PIXMAN_a8r8g8b8, box_w, box_h, out, box_w * sizeof(uint32_t));
 
     const double sx = pw / w, sy = ph / h;
-    pixman_transform_t scale;
+    pixman_transform_t transform;
     pixman_transform_init_scale(
-        &scale, pixman_double_to_fixed(sx), pixman_double_to_fixed(sy));
-    pixman_image_set_transform(src, &scale);
+        &transform, pixman_double_to_fixed(sx), pixman_double_to_fixed(sy));
+    pixman_image_set_transform(src, &transform);
 
     if (sx > 1. || sy > 1.) {
         /* shrinking: average the source pixels each output pixel covers */
@@ -412,10 +410,49 @@ fitted(const struct terminal *term, const struct command *cmd,
     pixman_image_unref(src);
     pixman_image_unref(dst);
 
-    *width = box_w;
-    *height = box_h;
     *opaque = pic->opaque && w == box_w && h == box_h;
     return out;
+}
+
+/*
+ * The pixels to place: the picture as it is, or scaled into c x r
+ * cells. With one of c and r the other follows the aspect ratio; with
+ * both the picture is letterboxed.
+ */
+static uint32_t *
+fitted(const struct terminal *term, const struct command *cmd,
+       const struct picture *pic, int *width, int *height, bool *opaque)
+{
+    if (cmd->cols == 0 && cmd->rows == 0) {
+        const size_t bytes = picture_bytes(pic);
+        uint32_t *copy = xmalloc(bytes);
+        memcpy(copy, pic->argb, bytes);
+        *width = pic->width;
+        *height = pic->height;
+        *opaque = pic->opaque;
+        return copy;
+    }
+
+    const double pw = pic->width, ph = pic->height;
+    int box_w, box_h;
+
+    if (cmd->rows == 0) {
+        box_w = cmd->cols * term->cell_width;
+        box_h = max(1, (int)(ph * box_w / pw + 0.5));
+    } else if (cmd->cols == 0) {
+        box_h = cmd->rows * term->cell_height;
+        box_w = max(1, (int)(pw * box_h / ph + 0.5));
+    } else {
+        box_w = cmd->cols * term->cell_width;
+        box_h = cmd->rows * term->cell_height;
+    }
+
+    box_w = min(box_w, (int)term->sixel.max_width);
+    box_h = min(box_h, (int)term->sixel.max_height);
+
+    *width = box_w;
+    *height = box_h;
+    return scale_into(pic, box_w, box_h, opaque);
 }
 
 /*
@@ -477,18 +514,52 @@ keep(struct kitty_graphics *k, struct picture pic)
     while (k->stored > MAX_STORED && tll_length(k->pictures) > 1) {
         struct picture old = tll_pop_front(k->pictures);
         k->stored -= picture_bytes(&old);
-        free(old.argb);
+        picture_free(&old);
     }
 }
 
-static const struct picture *
-find(const struct kitty_graphics *k, unsigned id)
+static struct picture *
+find(struct kitty_graphics *k, unsigned id)
 {
     tll_foreach(k->pictures, it) {
         if (it->item.id == id)
             return &it->item;
     }
     return NULL;
+}
+
+/* Placeholders draw from the picture: they are drawn again when it changes */
+static void
+redraw_placeholders(struct terminal *term)
+{
+    term_damage_view(term);
+    render_refresh(term);
+}
+
+/* A virtual placement (U=1): no drawing at the cursor; unicode
+ * placeholders (U+10EEEE) in the text show the picture, fitted into
+ * c x r cells (by default the cells the picture covers at its size) */
+static void
+place_virtual(struct terminal *term, const struct command *cmd, struct picture *pic)
+{
+    pic->virtual_placement = true;
+    pic->vcols = cmd->cols;
+    pic->vrows = cmd->rows;
+
+    if (pic->vcols == 0 && pic->vrows == 0) {
+        pic->vcols = (pic->width + term->cell_width - 1) / term->cell_width;
+        pic->vrows = (pic->height + term->cell_height - 1) / term->cell_height;
+    } else if (pic->vcols == 0) {
+        pic->vcols = max(1, (int)((double)pic->width * pic->vrows * term->cell_height /
+                                  ((double)pic->height * term->cell_width) + 0.5));
+    } else if (pic->vrows == 0) {
+        pic->vrows = max(1, (int)((double)pic->height * pic->vcols * term->cell_width /
+                                  ((double)pic->width * term->cell_height) + 0.5));
+    }
+
+    /* the scaled copy is made again for the new box */
+    free(pic->scaled_data);
+    pic->scaled_data = NULL;
 }
 
 static void
@@ -498,20 +569,25 @@ execute(struct terminal *term, struct kitty_graphics *k,
     switch (cmd->action) {
     case 'd':
         /* delete the stored pictures (what is on screen stays: phase 3) */
+        bool redraw = false;
         if (cmd->delete_what == '\0' || cmd->delete_what == 'a' || cmd->delete_what == 'A')
-            forget(k, 0);
+            redraw = forget(k, 0);
         else if ((cmd->delete_what == 'i' || cmd->delete_what == 'I') && cmd->id != 0)
-            forget(k, cmd->id);
+            redraw = forget(k, cmd->id);
+        if (redraw)
+            redraw_placeholders(term);
         return;
 
     case 'p': {
-        if (cmd->unicode) {
-            reply(term, cmd, "EINVAL:unicode placeholders are not supported yet");
-            return;
-        }
-        const struct picture *pic = find(k, cmd->id);
+        struct picture *pic = find(k, cmd->id);
         if (cmd->id == 0 || pic == NULL) {
             reply(term, cmd, "ENOENT:no such picture");
+            return;
+        }
+        if (cmd->unicode) {
+            place_virtual(term, cmd, pic);
+            redraw_placeholders(term);
+            reply(term, cmd, "OK");
             return;
         }
         const char *err = place(term, cmd, pic);
@@ -534,8 +610,8 @@ execute(struct terminal *term, struct kitty_graphics *k,
             reply(term, cmd, "EINVAL:picture numbers (I) are not supported");
             return;
         }
-        if (cmd->unicode) {
-            reply(term, cmd, "EINVAL:unicode placeholders are not supported yet");
+        if (cmd->unicode && cmd->action == 'T' && cmd->id == 0) {
+            reply(term, cmd, "EINVAL:a virtual placement (U=1) needs an id (i)");
             return;
         }
 
@@ -552,13 +628,32 @@ execute(struct terminal *term, struct kitty_graphics *k,
             return;
         }
 
-        if (cmd->action == 'T')
+        const bool virtual = cmd->action == 'T' && cmd->unicode;
+
+        if (virtual)
+            place_virtual(term, cmd, &pic);
+        else if (cmd->action == 'T')
             err = place(term, cmd, &pic);
 
-        if (cmd->id != 0)
+        /* a picture sent again under the same id keeps its virtual
+         * placement, and its placeholders are drawn again */
+        bool redraw = virtual;
+        if (cmd->id != 0) {
+            const struct picture *old = find(k, cmd->id);
+            if (old != NULL && old->virtual_placement) {
+                redraw = true;
+                if (!virtual) {
+                    pic.virtual_placement = true;
+                    pic.vcols = old->vcols;
+                    pic.vrows = old->vrows;
+                }
+            }
             keep(k, pic);
-        else
-            free(pic.argb);
+        } else
+            picture_free(&pic);
+
+        if (redraw)
+            redraw_placeholders(term);
 
         reply(term, cmd, err != NULL ? err : "OK");
         return;
@@ -662,4 +757,147 @@ kitty_graphics_apc(struct terminal *term, const char *s, size_t len)
 
     execute(term, k, &cmd, data, data_len);
     free(data);
+}
+
+/*
+ * Unicode placeholders. A cell whose character is U+10EEEE shows a
+ * piece of a picture with a virtual placement: its foreground colour is
+ * the picture's id (24-bit colour, or a 256-colour index), its first
+ * diacritic the row, the second the column, the third the id's most
+ * significant byte. A missing value follows the placeholder on the left
+ * with the same id: the same row, the next column, the same top byte.
+ */
+#define PLACEHOLDER 0x10EEEEu
+
+static int
+diacritic_value(char32_t c)
+{
+    size_t lo = 0, hi = ALEN(kitty_diacritics);
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (kitty_diacritics[mid] < c)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo < ALEN(kitty_diacritics) && kitty_diacritics[lo] == c ? (int)lo : -1;
+}
+
+/* A placeholder cell's own values; -1 where its diacritic is missing */
+struct mark {
+    uint32_t id;
+    int row, col, msb;
+};
+
+static bool
+read_cell(const struct terminal *term, const struct cell *cell, struct mark *m)
+{
+    const char32_t *marks = NULL;
+    size_t count = 0;
+
+    if (cell->wc >= CELL_COMB_CHARS_LO && cell->wc <= CELL_COMB_CHARS_HI) {
+        const struct composed *c = composed_lookup(
+            term->composed, cell->wc - CELL_COMB_CHARS_LO);
+        if (c == NULL || c->count == 0 || c->chars[0] != PLACEHOLDER)
+            return false;
+        marks = &c->chars[1];
+        count = c->count - 1;
+    } else if (cell->wc != PLACEHOLDER)
+        return false;
+
+    m->id = cell->attrs.fg_src == COLOR_DEFAULT ? 0 : cell->attrs.fg;
+    m->row = count > 0 ? diacritic_value(marks[0]) : -1;
+    m->col = count > 1 ? diacritic_value(marks[1]) : -1;
+    m->msb = count > 2 ? diacritic_value(marks[2]) : -1;
+    return true;
+}
+
+bool
+kitty_graphics_is_placeholder(const struct terminal *term, const struct cell *cell)
+{
+    struct mark m;
+    return read_cell(term, cell, &m);
+}
+
+/* The picture, row and column of the placeholder at 'col', the missing
+ * values taken from the run of placeholders on its left */
+static void
+resolve(const struct terminal *term, const struct row *row, int col,
+        uint32_t *id, int *prow, int *pcol)
+{
+    struct mark m;
+    int start = col;
+
+    while (start > 0 && col - start < 4096 &&
+           read_cell(term, &row->cells[start - 1], &m))
+        start--;
+
+    uint32_t prev_id = 0;
+    int prev_row = 0, prev_col = -1, prev_msb = 0;
+    bool have_prev = false;
+
+    for (int c = start; c <= col; c++) {
+        read_cell(term, &row->cells[c], &m);
+
+        const bool chained = have_prev && m.id == prev_id;
+        const int r = m.row >= 0 ? m.row : chained ? prev_row : 0;
+        const int cc = m.col >= 0 ? m.col : chained && r == prev_row ? prev_col + 1 : 0;
+        const int msb = m.msb >= 0 ? m.msb : chained ? prev_msb : 0;
+
+        prev_id = m.id;
+        prev_row = r;
+        prev_col = cc;
+        prev_msb = msb;
+        have_prev = true;
+    }
+
+    *id = prev_id | (uint32_t)(prev_msb & 0xff) << 24;
+    *prow = prev_row;
+    *pcol = prev_col;
+}
+
+void
+kitty_graphics_draw_placeholder(struct terminal *term, pixman_image_t *pix,
+                                const struct row *row, int col, int x, int y)
+{
+    struct kitty_graphics *k = term->kitty_graphics;
+    if (k == NULL)
+        return;
+
+    uint32_t id;
+    int prow, pcol;
+    resolve(term, row, col, &id, &prow, &pcol);
+
+    struct picture *pic = find(k, id);
+    if (pic == NULL || !pic->virtual_placement ||
+        prow >= (int)pic->vrows || pcol >= (int)pic->vcols)
+    {
+        return;
+    }
+
+    const int cw = term->cell_width, ch = term->cell_height;
+
+    const int box_w = pic->vcols * cw, box_h = pic->vrows * ch;
+
+    /* render workers draw cells in parallel: the first one makes the
+     * scaled pixels, under the lock the box drawing glyphs use */
+    mtx_lock(&term->render.workers.lock);
+    if (pic->scaled_data == NULL ||
+        pic->scaled_cell_width != cw || pic->scaled_cell_height != ch)
+    {
+        free(pic->scaled_data);
+        bool opaque;
+        pic->scaled_data = scale_into(pic, box_w, box_h, &opaque);
+        pic->scaled_cell_width = cw;
+        pic->scaled_cell_height = ch;
+    }
+    uint32_t *data = pic->scaled_data;
+    mtx_unlock(&term->render.workers.lock);
+
+    pixman_image_t *src = pixman_image_create_bits_no_clear(
+        PIXMAN_a8r8g8b8, box_w, box_h, data, box_w * sizeof(uint32_t));
+    pixman_image_composite32(
+        PIXMAN_OP_OVER, src, NULL, pix, pcol * cw, prow * ch, 0, 0,
+        x, y, cw, ch);
+    pixman_image_unref(src);
 }
