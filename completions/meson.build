@@ -1,4 +1,4 @@
-zsh_install_dir = join_paths(get_option('datadir'), 'zsh', 'site-functions')
+zsh_install_dir = join_paths(get_option('datadir'), 'zsh', 'vendor-completions')
 fish_install_dir = join_paths(get_option('datadir'), 'fish', 'vendor_completions.d')
 bash_install_dir = join_paths(get_option('datadir'), 'bash-completion', 'completions')
 install_data('zsh/_foot', install_dir: zsh_install_dir)

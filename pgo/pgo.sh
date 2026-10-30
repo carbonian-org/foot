@@ -92,7 +92,7 @@ if [ ${do_pgo} = yes ]; then
          -delete
 
     meson configure "${blddir}" -Db_pgo=generate
-    ninja -C "${blddir}"
+    ninja -C "${blddir}" -v
 
     # If fcft/tllist are subprojects, we need to ensure their tests
     # have been executed, or we'll get "profile count data file not
@@ -113,4 +113,4 @@ if [ ${do_pgo} = yes ]; then
     meson configure "${blddir}" -Db_pgo=use
 fi
 
-ninja -C "${blddir}"
+ninja -C "${blddir}" -v
