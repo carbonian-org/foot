@@ -1,9 +1,10 @@
 foot (1.21.0+carbonian1) unstable; urgency=medium
 
   * Carbonian's fork of foot (carbonian-org/foot): upstream 1.21.0, Debian
-    1.21.0-2's four patches, programming ligatures (tweak.ligatures). A native
-    package built from the fork; 1.21.0+carbonian1 sorts above the archive's
-    1.21.0-2+obsian1, so apt upgrades to it.
+    1.21.0-2's four patches, programming ligatures (tweak.ligatures) and the
+    kitty graphics protocol's pictures at the cursor (tweak.kitty-graphics,
+    off by default). A native package built from the fork; 1.21.0+carbonian1
+    sorts above the archive's 1.21.0-2+obsian1, so apt upgrades to it.
 
  -- Carbonian Build <carbonian@localhost>  Fri, 30 Oct 2026 21:30:00 -0300
 
