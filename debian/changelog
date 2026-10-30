@@ -1,9 +1,40 @@
+foot (1.21.0+carbonian2) unstable; urgency=medium
+
+  * The kitty graphics protocol (tweak.kitty-graphics, still off by
+    default): the fixes of the review of 30/10, and of phase 2.
+    - Every size from the sender is checked for overflow, f before any
+      allocation, and the size limit is a constant (10000 pixels a side)
+      that XTSMGRAPHICS cannot raise: no heap overflow on 32 bits (C1),
+      no abort of the whole foot --server process (H1, H2, H3); buffers
+      the sender sizes are allocated without aborting (ENOMEM replies).
+    - A pixel budget, tweak.kitty-graphics-max-pixels (16777216), for
+      pictures and for placements, c/r upscales included; the kept
+      pictures share tweak.kitty-graphics-max-stored-mb (64) across all
+      the windows of a foot --server process (M1, L4).
+    - With the tweak off, APC is parsed exactly as upstream (C1 controls
+      end it); with it on, only APC G strings are kept, at most 4 MiB
+      (M2).
+    - A new command drops an unfinished chunked transfer, and a stalled
+      one is dropped after 10 s (M3).
+    - C=1 does not scroll (L1); pictures keep their pixel format with
+      10-bit surfaces (L2); DECSTR keeps the kept pictures (L5); a
+      picture taller than the grid is answered with an error (L6).
+    - Unicode placeholders: c/r of a virtual placement bounded (a remote
+      abort in a render worker), the scaled copy counted in the budget,
+      a placeholder resolved without rescanning its row.
+    - libpng and zlib are a meson feature (-Dkitty-graphics, enabled
+      here); regression tests in meson test.
+  * debian/control: the double comma after wayland-protocols.
+
+ -- Carbonian Build <carbonian@localhost>  Fri, 30 Oct 2026 21:40:00 -0300
+
 foot (1.21.0+carbonian1) unstable; urgency=medium
 
   * Carbonian's fork of foot (carbonian-org/foot): upstream 1.21.0, Debian
-    1.21.0-2's four patches, programming ligatures (tweak.ligatures). A native
-    package built from the fork; 1.21.0+carbonian1 sorts above the archive's
-    1.21.0-2+obsian1, so apt upgrades to it.
+    1.21.0-2's four patches, programming ligatures (tweak.ligatures) and the
+    kitty graphics protocol: pictures at the cursor and unicode placeholders,
+    which keep pictures through tmux (tweak.kitty-graphics, off by default). A native package built from the fork; 1.21.0+carbonian1
+    sorts above the archive's 1.21.0-2+obsian1, so apt upgrades to it.
 
  -- Carbonian Build <carbonian@localhost>  Fri, 30 Oct 2026 21:30:00 -0300
 

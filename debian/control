@@ -6,7 +6,7 @@ XSBC-Original-Maintainer: Birger Schacht <birger@debian.org>
 Build-Depends: debhelper-compat (= 13),
                meson (>= 0.59),
                ninja-build,
-               wayland-protocols (>= 1.41),,
+               wayland-protocols (>= 1.41),
                libxkbcommon-dev,
                pkgconf,
                libpixman-1-dev,
