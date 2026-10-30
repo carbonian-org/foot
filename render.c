@@ -678,10 +678,26 @@ draw_cursor(const struct terminal *term, const struct cell *cell,
     }
 }
 
+/*
+ * Carbonian: programming ligatures (tweak.ligatures).
+ *
+ * Fonts like JetBrains Mono or Fira Code keep a ligature on the grid: "->" is still
+ * two glyphs, one per cell, the last one drawn wide and reaching left over the
+ * others. render_row() shapes runs of operator characters with HarfBuzz (through
+ * fcft) and draws the run left to right: every cell paints its background, and the
+ * run's last cell draws all the shaped glyphs on top, clipped to the run.
+ */
+struct lig_run {
+    const struct fcft_glyph **glyphs;  /* one shaped glyph per cell of the run */
+    size_t count;
+    int start_col;                     /* first column of the run */
+    bool background_only;              /* a cell of the run other than the last */
+};
+
 static int
 render_cell(struct terminal *term, pixman_image_t *pix,
             pixman_region32_t *damage, struct row *row, int row_no, int col,
-            bool has_cursor)
+            bool has_cursor, const struct lig_run *lig)
 {
     struct cell *cell = &row->cells[col];
     if (cell->attrs.clean)
@@ -933,6 +949,18 @@ render_cell(struct terminal *term, pixman_image_t *pix,
         }
     }
 
+    int pen_start = x;
+    if (lig != NULL) {
+        if (lig->background_only)
+            glyph_count = 0;
+        else {
+            glyphs = lig->glyphs;
+            glyph_count = lig->count;
+            pen_start = term->margins.left + lig->start_col * width;
+        }
+        cell_cols = 1;
+    }
+
     assert(glyph_count == 0 || glyphs != NULL);
 
     const int cols_left = term->cols - col;
@@ -944,6 +972,7 @@ render_cell(struct terminal *term, pixman_image_t *pix,
      */
     int render_width = cell_cols * width;
     if (term->conf->tweak.overflowing_glyphs &&
+        lig == NULL &&
         glyph_count > 0 &&
         cols_left > cell_cols)
     {
@@ -964,8 +993,8 @@ render_cell(struct terminal *term, pixman_image_t *pix,
 
     pixman_region32_t clip;
     pixman_region32_init_rect(
-        &clip, x, y,
-        render_width, term->cell_height);
+        &clip, pen_start, y,
+        render_width + (x - pen_start), term->cell_height);
     pixman_image_set_clip_region32(pix, &clip);
 
     if (damage != NULL) {
@@ -998,7 +1027,7 @@ render_cell(struct terminal *term, pixman_image_t *pix,
 
     pixman_image_t *clr_pix = pixman_image_create_solid_fill(&fg);
 
-    int pen_x = x;
+    int pen_x = pen_start;
     for (unsigned i = 0; i < glyph_count; i++) {
         const int letter_x_ofs = i == 0 ? term->font_x_ofs : 0;
 
@@ -1009,7 +1038,7 @@ render_cell(struct terminal *term, pixman_image_t *pix,
         int g_x = glyph->x;
         int g_y = glyph->y;
 
-        if (i > 0 && glyph->x >= 0 && cell_cols == 1)
+        if (i > 0 && glyph->x >= 0 && cell_cols == 1 && lig == NULL)
             g_x -= term->cell_width;
 
         if (unlikely(glyph->is_color_glyph)) {
@@ -1073,7 +1102,7 @@ render_cell(struct terminal *term, pixman_image_t *pix,
             }
         }
 
-        pen_x += cell_cols > 1 ? term->cell_width : glyph->advance.x;
+        pen_x += cell_cols > 1 || lig != NULL ? term->cell_width : glyph->advance.x;
     }
 
     pixman_image_unref(clr_pix);
@@ -1143,13 +1172,88 @@ draw_cursor:
     return cell_cols;
 }
 
+#define LIG_MAX_RUN 32
+
+/* Characters programming ligatures are made of */
+static inline bool
+lig_char(char32_t wc)
+{
+    return wc > 0x20 && wc < 0x7f && strchr("-<>=!|&+*/\\:.~#?%^$@;_", (int)wc) != NULL;
+}
+
+/* Same look, ignoring the renderer's own bookkeeping bits */
+static inline bool
+lig_same_attrs(struct attributes a, struct attributes b)
+{
+    a.clean = b.clean = 0;
+    a.confined = b.confined = 0;
+    return memcmp(&a, &b, sizeof(a)) == 0;
+}
+
 static void
 render_row(struct terminal *term, pixman_image_t *pix,
            pixman_region32_t *damage, struct row *row,
            int row_no, int cursor_col)
 {
-    for (int col = term->cols - 1; col >= 0; col--)
-        render_cell(term, pix, damage, row, row_no, col, cursor_col == col);
+    if (likely(!term->conf->tweak.ligatures)) {
+        for (int col = term->cols - 1; col >= 0; col--)
+            render_cell(term, pix, damage, row, row_no, col, cursor_col == col, NULL);
+        return;
+    }
+
+    for (int col = term->cols - 1; col >= 0;) {
+        const struct cell *last = &row->cells[col];
+        if (!lig_char(last->wc) || col == cursor_col) {
+            render_cell(term, pix, damage, row, row_no, col, cursor_col == col, NULL);
+            col--;
+            continue;
+        }
+
+        /* the run: operator characters with one look; the cursor breaks it */
+        int start = col;
+        while (start > 0 && col - start + 1 < LIG_MAX_RUN &&
+               lig_char(row->cells[start - 1].wc) && start - 1 != cursor_col &&
+               lig_same_attrs(row->cells[start - 1].attrs, last->attrs))
+            start--;
+        const size_t len = col - start + 1;
+
+        struct fcft_text_run *run = NULL;
+        if (len >= 2) {
+            /* a ligature spans cells: redraw the whole run if any cell changed */
+            bool dirty = false;
+            for (int i = start; i <= col; i++)
+                dirty |= !row->cells[i].attrs.clean;
+
+            if (dirty) {
+                uint32_t text[LIG_MAX_RUN];
+                for (size_t i = 0; i < len; i++) {
+                    row->cells[start + i].attrs.clean = 0;
+                    text[i] = row->cells[start + i].wc;
+                }
+                run = fcft_rasterize_text_run_utf32(
+                    attrs_to_font(term, &last->attrs), len, text, term->font_subpixel);
+            }
+        }
+
+        if (run != NULL && run->count == len) {
+            for (int i = start; i <= col; i++) {
+                const struct lig_run lig = {
+                    .glyphs = run->glyphs,
+                    .count = run->count,
+                    .start_col = start,
+                    .background_only = i != col,
+                };
+                render_cell(term, pix, damage, row, row_no, i, false, &lig);
+            }
+        } else {
+            for (int i = col; i >= start; i--)
+                render_cell(term, pix, damage, row, row_no, i, cursor_col == i, NULL);
+        }
+
+        if (run != NULL)
+            fcft_text_run_destroy(run);
+        col = start - 1;
+    }
 }
 
 static void
@@ -1599,7 +1703,7 @@ render_sixel(struct terminal *term, pixman_image_t *pix,
                     if ((last_row_needs_erase && last_row) ||
                         (last_col_needs_erase && last_col))
                     {
-                        render_cell(term, pix, damage, row, term_row_no, col, cursor_col == col);
+                        render_cell(term, pix, damage, row, term_row_no, col, cursor_col == col, NULL);
                     } else {
                         cell->attrs.clean = 1;
                         cell->attrs.confined = 1;
@@ -1772,7 +1876,7 @@ render_ime_preedit_for_seat(struct terminal *term, struct seat *seat,
             break;
 
         row->cells[col_idx + i] = *cell;
-        render_cell(term, buf->pix[0], NULL, row, row_idx, col_idx + i, false);
+        render_cell(term, buf->pix[0], NULL, row, row_idx, col_idx + i, false, NULL);
     }
 
     int start = seat->ime.preedit.cursor.start - ime_ofs;

@@ -2667,6 +2667,20 @@ parse_section_tweak(struct context *ctx)
     else if (streq(key, "damage-whole-window"))
         return value_to_bool(ctx, &conf->tweak.damage_whole_window);
 
+    else if (streq(key, "ligatures")) {
+        if (!value_to_bool(ctx, &conf->tweak.ligatures))
+            return false;
+
+        if (conf->tweak.ligatures &&
+            !(fcft_capabilities() & FCFT_CAPABILITY_TEXT_RUN_SHAPING))
+        {
+            LOG_WARN("fcft was not compiled with support for text-run shaping; "
+                     "ligatures disabled");
+            conf->tweak.ligatures = false;
+        }
+        return true;
+    }
+
     else if (streq(key, "grapheme-shaping")) {
         if (!value_to_bool(ctx, &conf->tweak.grapheme_shaping))
             return false;

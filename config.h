@@ -381,6 +381,7 @@ struct config {
         enum fcft_scaling_filter fcft_filter;
         bool overflowing_glyphs;
         bool grapheme_shaping;
+        bool ligatures;  /* Carbonian: shape runs of operator characters (programming ligatures) */
         enum {
             GRAPHEME_WIDTH_WCSWIDTH,
             GRAPHEME_WIDTH_DOUBLE,
