@@ -2122,9 +2122,14 @@ any of these options.
 	kept pictures. _c_ and _r_ fit the picture into that many columns and
 	rows, keeping its aspect ratio; _C=1_ leaves the cursor where it was.
 	A placed picture behaves as a sixel image: it scrolls with the text
-	and is kept in the scrollback. Not supported yet: unicode
-	placeholders (_U=1_), picture numbers (_I_), files and shared memory
-	as the medium, animation. Default: _no_
+	and is kept in the scrollback. _U=1_ makes a virtual placement
+	instead: the picture is drawn wherever the text has unicode
+	placeholders (U+10EEEE, the picture's id as the foreground colour,
+	the row and column as diacritics), so it survives a multiplexer such
+	as tmux (with _allow-passthrough_), which keeps the placeholders as
+	text. Not supported yet: picture numbers (_I_), placement ids for
+	placeholders (the underline colour), files and shared memory as the
+	medium, animation. Default: _no_
 
 *bold-text-in-bright-amount*
 	Amount by which bold fonts are brightened when

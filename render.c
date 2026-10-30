@@ -40,6 +40,7 @@
 #include "search.h"
 #include "selection.h"
 #include "shm.h"
+#include "kitty-graphics.h"
 #include "sixel.h"
 #include "srgb.h"
 #include "url-mode.h"
@@ -883,7 +884,11 @@ render_cell(struct terminal *term, pixman_image_t *pix,
     char32_t base = cell->wc;
     int cell_cols = 1;
 
-    if (base != 0) {
+    /* a unicode placeholder shows a piece of a picture, not a glyph */
+    const bool placeholder = unlikely(term->kitty_graphics != NULL) &&
+        kitty_graphics_is_placeholder(term, cell);
+
+    if (base != 0 && !placeholder) {
         if (unlikely(
                 /* Classic box drawings */
                 (base >= GLYPH_BOX_DRAWING_FIRST &&
@@ -1072,6 +1077,11 @@ render_cell(struct terminal *term, pixman_image_t *pix,
     if (unlikely(has_cursor && term->cursor_style == CURSOR_BLOCK && term->kbd_focus)) {
         const pixman_color_t bg_without_alpha = color_hex_to_pixman(_bg, gamma_correct);
         draw_cursor(term, cell, font, pix, &fg, &bg_without_alpha, x, y, cell_cols);
+    }
+
+    if (unlikely(placeholder)) {
+        kitty_graphics_draw_placeholder(term, pix, row, col, x, y);
+        goto draw_cursor;
     }
 
     if (cell->wc == 0 || cell->wc >= CELL_SPACER || cell->wc == U'\t' ||
