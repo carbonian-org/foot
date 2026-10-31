@@ -845,6 +845,41 @@ append(struct kitty_graphics *k, const char *data, size_t len)
     k->len += len;
 }
 
+/* Forget the transfer in progress; a big payload's buffer is not kept */
+static void
+drop_transfer(struct kitty_graphics *k)
+{
+    k->chunking = false;
+    k->len = 0;
+    k->too_big = false;
+
+    if (k->size > (1u << 20)) {
+        free(k->payload);
+        k->payload = NULL;
+        k->size = 0;
+    }
+}
+
+void
+kitty_graphics_apc_too_long(struct terminal *term, const char *s, size_t len)
+{
+    struct kitty_graphics *k = state(term);
+    struct command cmd = {.action = 't', .medium = 'd', .format = 32};
+    const char *payload;
+    size_t payload_len;
+
+    /* the keys are at the start: they say whom to answer */
+    parse(s, len, &cmd, &payload, &payload_len);
+    if (k->chunking && cmd.id == 0 && cmd.number == 0) {
+        const unsigned quiet = cmd.quiet;
+        cmd = k->first;
+        cmd.quiet = max(cmd.quiet, quiet);
+    }
+
+    drop_transfer(k);
+    reply(term, &cmd, "EFBIG:the escape code is too long");
+}
+
 void
 kitty_graphics_apc(struct terminal *term, const char *s, size_t len)
 {
@@ -854,9 +889,7 @@ kitty_graphics_apc(struct terminal *term, const char *s, size_t len)
     size_t payload_len;
 
     if (!parse(s, len, &cmd, &payload, &payload_len)) {
-        k->chunking = false;
-        k->len = 0;
-        k->too_big = false;
+        drop_transfer(k);
         reply(term, &cmd, "EINVAL:bad control data");
         return;
     }
@@ -878,38 +911,30 @@ kitty_graphics_apc(struct terminal *term, const char *s, size_t len)
         return;
     }
 
-    k->chunking = false;
-
     if (k->too_big) {
-        k->too_big = false;
-        k->len = 0;
+        drop_transfer(k);
         reply(term, &cmd, "EFBIG:the payload is too large");
         return;
     }
 
     uint8_t *data = NULL;
     size_t data_len = 0;
+    const bool have_payload = k->len > 0;
 
-    if (k->len > 0) {
+    if (have_payload) {
         /* base64_decode() wants whole quads: pad what a client left unpadded */
         while (k->len % 4 != 0)
             k->payload[k->len++] = '=';
         k->payload[k->len] = '\0';
 
         data = (uint8_t *)base64_decode(k->payload, &data_len);
-        k->len = 0;
-
-        if (data == NULL) {
-            reply(term, &cmd, "EINVAL:bad base64 data");
-            return;
-        }
     }
 
-    /* a big payload's buffer is not kept around */
-    if (k->size > (1u << 20)) {
-        free(k->payload);
-        k->payload = NULL;
-        k->size = 0;
+    drop_transfer(k);
+
+    if (have_payload && data == NULL) {
+        reply(term, &cmd, "EINVAL:bad base64 data");
+        return;
     }
 
     execute(term, k, &cmd, data, data_len);

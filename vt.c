@@ -631,16 +631,46 @@ action_osc_put(struct terminal *term, uint8_t c)
     term->vt.osc.data[term->vt.osc.idx++] = c;
 }
 
-/* An APC string is collected whole (a kitty graphics chunk is at most
- * 4096 bytes, but a client may send a picture in one); past this it is
- * dropped */
-#define APC_MAX_SIZE (64u << 20)
+/*
+ * With tweak.kitty-graphics, an APC string that starts with G (the kitty
+ * graphics protocol) is collected whole; any other APC string is
+ * skipped without being kept. A kitty graphics chunk is at most 4096
+ * bytes, but a client may send a small picture in one escape code: past
+ * this size the string is dropped (and answered with EFBIG).
+ *
+ * Without the tweak, APC is parsed exactly as upstream does: skipped in
+ * STATE_SOS_PM_APC_STRING.
+ */
+#define APC_MAX_SIZE (4u << 20)
 
 static void
-action_apc_start(struct terminal *term, uint8_t c)
+apc_free_large(struct vt *vt)
+{
+    if (unlikely(vt->apc.size > 65536)) {
+        free(vt->apc.data);
+        vt->apc.data = NULL;
+        vt->apc.size = 0;
+    }
+}
+
+/* CAN, SUB, or an 8-bit C1 byte: the string is dropped */
+static void
+action_apc_cancel(struct terminal *term)
 {
     term->vt.apc.idx = 0;
     term->vt.apc.overflow = false;
+    apc_free_large(&term->vt);
+}
+
+static enum state
+action_apc_start(struct terminal *term, uint8_t c)
+{
+    if (!term->conf->tweak.kitty_graphics)
+        return STATE_SOS_PM_APC_STRING;
+
+    term->vt.apc.idx = 0;
+    term->vt.apc.overflow = false;
+    return STATE_APC_STRING;
 }
 
 static void
@@ -650,6 +680,12 @@ action_apc_put(struct terminal *term, uint8_t c)
 
     if (unlikely(vt->apc.overflow))
         return;
+
+    if (vt->apc.idx == 0 && c != 'G') {
+        /* not the kitty graphics protocol: skipped, as upstream does */
+        vt->apc.overflow = true;
+        return;
+    }
 
     if (unlikely(vt->apc.idx >= vt->apc.size)) {
         if (vt->apc.size >= APC_MAX_SIZE) {
@@ -674,19 +710,16 @@ action_apc_end(struct terminal *term, uint8_t c)
 {
     struct vt *vt = &term->vt;
 
-    if (!vt->apc.overflow && vt->apc.idx > 0 && vt->apc.data[0] == 'G' &&
-        term->conf->tweak.kitty_graphics)
-    {
-        kitty_graphics_apc(term, (const char *)&vt->apc.data[1], vt->apc.idx - 1);
+    if (vt->apc.idx > 0 && vt->apc.data[0] == 'G') {
+        if (!vt->apc.overflow)
+            kitty_graphics_apc(term, (const char *)&vt->apc.data[1], vt->apc.idx - 1);
+        else
+            kitty_graphics_apc_too_long(term, (const char *)&vt->apc.data[1], vt->apc.idx - 1);
     }
 
     vt->apc.idx = 0;
-
-    if (unlikely(vt->apc.size > 65536)) {
-        free(vt->apc.data);
-        vt->apc.data = NULL;
-        vt->apc.size = 0;
-    }
+    vt->apc.overflow = false;
+    apc_free_large(vt);
 }
 
 static void
@@ -858,7 +891,7 @@ state_escape_switch(struct terminal *term, uint8_t data)
     case 0x5c:                                           action_esc_dispatch(term, data);                                  return STATE_GROUND;
     case 0x5d:                                                                            action_osc_start(term, data);    return STATE_OSC_STRING;
     case 0x5e:                                                                                                             return STATE_SOS_PM_APC_STRING;
-    case 0x5f:                                                                            action_apc_start(term, data);    return STATE_APC_STRING;
+    case 0x5f:                                                                            return action_apc_start(term, data);
     case 0x60 ... 0x7e:                                  action_esc_dispatch(term, data);                                  return STATE_GROUND;
     case 0x7f:                                           action_ignore(term);                                              return STATE_ESCAPE;
     }
@@ -1111,12 +1144,15 @@ state_apc_string_switch(struct terminal *term, uint8_t data)
 
     /* CAN and SUB cancel the string */
     case 0x18:
-    case 0x1a:          term->vt.apc.idx = 0;            action_execute(term, data);                                       return STATE_GROUND;
+    case 0x1a:          action_apc_cancel(term);         action_execute(term, data);                                       return STATE_GROUND;
 
     /* ESC: the start of ST (ESC \) ends it */
     case 0x1b:          action_apc_end(term, data);                                       action_clear(term);              return STATE_ESCAPE;
 
-    /* 8-bit bytes: not part of the protocol */
+    /* 8-bit C1 controls: the string is dropped, as upstream does */
+    case 0x80 ... 0x9f: action_apc_cancel(term);                                                                           return anywhere(term, data);
+
+    /* other 8-bit bytes: not part of the protocol, ignored as upstream does */
     default:                                             action_ignore(term);                                              return STATE_APC_STRING;
     }
 }
