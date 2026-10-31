@@ -67,6 +67,7 @@ render_resize(
 }
 
 void render_refresh(struct terminal *term) {}
+bool render_is_suspended(const struct terminal *term) { return false; }
 void render_refresh_csd(struct terminal *term) {}
 void render_refresh_title(struct terminal *term) {}
 void render_refresh_app_id(struct terminal *term) {}
