@@ -22,6 +22,8 @@ struct terminal;
  *
  * 'cmd' is the APC string after its 'G', 'len' bytes, not terminated.
  */
+#if defined(FOOT_KITTY_GRAPHICS)
+
 void kitty_graphics_apc(struct terminal *term, const char *cmd, size_t len);
 
 /* An APC G string longer than the parser keeps: 'cmd' is its start. The
@@ -35,3 +37,21 @@ void kitty_graphics_fini(struct terminal *term);
 bool kitty_graphics_is_placeholder(const struct terminal *term, const struct cell *cell);
 void kitty_graphics_draw_placeholder(struct terminal *term, pixman_image_t *pix,
                                      const struct row *row, int col, int x, int y);
+
+#else /* built without the kitty graphics protocol (meson -Dkitty-graphics) */
+
+static inline void
+kitty_graphics_apc(struct terminal *term, const char *cmd, size_t len) {}
+static inline void
+kitty_graphics_apc_too_long(struct terminal *term, const char *cmd, size_t len) {}
+static inline void kitty_graphics_fini(struct terminal *term) {}
+static inline bool
+kitty_graphics_is_placeholder(const struct terminal *term, const struct cell *cell)
+{
+    return false;
+}
+static inline void
+kitty_graphics_draw_placeholder(struct terminal *term, pixman_image_t *pix,
+                                const struct row *row, int col, int x, int y) {}
+
+#endif

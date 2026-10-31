@@ -2773,8 +2773,19 @@ parse_section_tweak(struct context *ctx)
     else if (streq(key, "sixel"))
         return value_to_bool(ctx, &conf->tweak.sixel);
 
-    else if (streq(key, "kitty-graphics"))
-        return value_to_bool(ctx, &conf->tweak.kitty_graphics);
+    else if (streq(key, "kitty-graphics")) {
+        if (!value_to_bool(ctx, &conf->tweak.kitty_graphics))
+            return false;
+
+#if !defined(FOOT_KITTY_GRAPHICS)
+        if (conf->tweak.kitty_graphics) {
+            LOG_CONTEXTUAL_WARN(
+                "foot was not compiled with support for the kitty graphics protocol");
+            conf->tweak.kitty_graphics = false;
+        }
+#endif
+        return true;
+    }
 
     else if (streq(key, "kitty-graphics-max-pixels")) {
         uint32_t pixels;

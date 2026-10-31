@@ -10,6 +10,9 @@ option('ime', type: 'boolean', value: true,
 option('grapheme-clustering', type: 'feature',
        description: 'Enables grapheme clustering using libutf8proc. Requires fcft with harfbuzz support to be useful.')
 
+option('kitty-graphics', type: 'feature',
+       description: 'The kitty graphics protocol (enabled at run time with tweak.kitty-graphics); needs libpng and zlib.')
+
 option('tests', type: 'boolean', value: true, description: 'Build tests')
 
 option('terminfo', type: 'feature', value: 'enabled', description: 'Build and install foot\'s terminfo files.')

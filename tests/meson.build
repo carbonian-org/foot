@@ -7,6 +7,7 @@ config_test = executable(
 
 test('config', config_test)
 
+if kitty_graphics
 kitty_graphics_test = executable(
   'test-kitty-graphics',
   'test-kitty-graphics.c',
@@ -17,3 +18,4 @@ kitty_graphics_test = executable(
   dependencies: [pixman, libpng, zlib, fcft, tllist, wayland_client, xkb, utf8proc, threads])
 
 test('kitty-graphics', kitty_graphics_test, timeout: 120)
+endif

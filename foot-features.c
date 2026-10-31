@@ -22,6 +22,12 @@ const char version_and_features[] =
     " -graphemes"
 #endif
 
+#if defined(FOOT_KITTY_GRAPHICS) && FOOT_KITTY_GRAPHICS
+    " +kitty-graphics"
+#else
+    " -kitty-graphics"
+#endif
+
 #if !defined(NDEBUG)
     " +assertions"
 #else

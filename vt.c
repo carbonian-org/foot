@@ -665,7 +665,9 @@ action_apc_cancel(struct terminal *term)
 static enum state
 action_apc_start(struct terminal *term, uint8_t c)
 {
+#if defined(FOOT_KITTY_GRAPHICS)
     if (!term->conf->tweak.kitty_graphics)
+#endif
         return STATE_SOS_PM_APC_STRING;
 
     term->vt.apc.idx = 0;
