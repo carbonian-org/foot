@@ -2141,7 +2141,6 @@ term_reset(struct terminal *term, bool hard)
     free(term->vt.osc8.uri);
     free(term->vt.osc.data);
     free(term->vt.apc.data);
-    kitty_graphics_fini(term);
 
     term->vt = (struct vt){
         .state = 0,     /* STATE_GROUND */
@@ -2184,6 +2183,10 @@ term_reset(struct terminal *term, bool hard)
 
     if (!hard)
         return;
+
+    /* the kitty graphics pictures (kept for a=p and for unicode
+     * placeholders) go with RIS only, as in kitty */
+    kitty_graphics_fini(term);
 
     const struct color_theme *theme = NULL;
 
