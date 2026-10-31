@@ -669,7 +669,56 @@ test_section_cursor(void)
     test_pt_or_px(&ctx, &parse_section_cursor, "underline-thickness",
                   &conf.cursor.underline_thickness);
 
-    /* TODO: color (two RRGGBB values) */
+    /* Carbonian: [cursor].color is an alias of [colors-dark].cursor */
+    test_two_colors(&ctx, &parse_section_cursor, "color", false,
+                    &conf.colors_dark.cursor.text,
+                    &conf.colors_dark.cursor.cursor);
+    if (!conf.colors_dark.use_custom.cursor)
+        BUG("[cursor].color: colors-dark.use_custom.cursor not set");
+
+    config_free(&conf);
+}
+
+/* Carbonian: [colors] is an alias of [colors-dark] */
+static void
+test_section_colors_carbonian_alias(void)
+{
+    char name[] = "colors";
+    char *suffix;
+    const enum section section = str_to_section(name, &suffix);
+
+    if (section != SECTION_COLORS_CARBONIAN ||
+        section_info[section].fun != &parse_section_colors_dark)
+    {
+        BUG("[colors] is not parsed as [colors-dark]");
+    }
+
+    struct config conf = {0};
+    struct context ctx = {
+        .conf = &conf, .section = "colors", .path = "unittest"};
+    parser_fun_t parse = section_info[section].fun;
+
+    test_invalid_key(&ctx, parse, "invalid-key");
+    test_color(&ctx, parse, "foreground", false, &conf.colors_dark.fg);
+    test_color(&ctx, parse, "background", false, &conf.colors_dark.bg);
+    test_color(&ctx, parse, "regular0", false, &conf.colors_dark.table[0]);
+    test_color(&ctx, parse, "bright7", false, &conf.colors_dark.table[15]);
+    test_color(&ctx, parse, "dim3", false, &conf.colors_dark.dim[3]);
+    test_color(&ctx, parse, "selection-foreground", false, &conf.colors_dark.selection_fg);
+    test_color(&ctx, parse, "selection-background", false, &conf.colors_dark.selection_bg);
+    test_color(&ctx, parse, "urls", false, &conf.colors_dark.url);
+    test_two_colors(&ctx, parse, "cursor", false,
+                    &conf.colors_dark.cursor.text,
+                    &conf.colors_dark.cursor.cursor);
+    test_enum(&ctx, parse, "alpha-mode", 3,
+              (const char *[]){"default", "matching", "all"},
+              (int []){ALPHA_MODE_DEFAULT, ALPHA_MODE_MATCHING, ALPHA_MODE_ALL},
+              (int *)&conf.colors_dark.alpha_mode);
+
+    ctx.key = "alpha";
+    ctx.value = "0.5";
+    if (!parse(&ctx) || conf.colors_dark.alpha != (uint16_t)(0.5 * 65535.))
+        BUG("[colors].alpha=0.5: not parsed into colors-dark");
 
     config_free(&conf);
 }
@@ -1562,6 +1611,7 @@ main(int argc, const char *const *argv)
     test_section_touch();
     test_section_colors_dark();
     test_section_colors_light();
+    test_section_colors_carbonian_alias();
     test_section_csd();
     test_section_key_bindings();
     test_section_key_bindings_collisions();

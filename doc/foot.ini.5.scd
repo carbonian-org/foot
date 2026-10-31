@@ -2112,6 +2112,7 @@ any of these options.
 
 *dim-amount*
 	Amount by which dimmed text is darkened. Default: _1.5_.
+
 *kitty-graphics*
 	Boolean. When enabled, foot draws pictures sent with the kitty
 	graphics protocol (APC _G_ ... ST): PNG (_f=100_) or raw RGB/RGBA
@@ -2147,6 +2148,11 @@ any of these options.
 	Pictures already placed on the screen do not count; they are kept as
 	sixel images are. Default: _512_ on 64-bit builds, _64_ on 32-bit
 	builds (such as armhf, where a Raspberry Pi 2 has 1 GB).
+
+	Carbonian's fork also reads two settings upstream has removed, as
+	aliases and without a warning, while Carbonian's palette file moves
+	to the new format: a *[colors]* section is read as *[colors-dark]*,
+	and *[cursor]* *color* as *cursor* in *[colors-dark]*.
 
 *bold-text-in-bright-amount*
 	Amount by which bold fonts are brightened when

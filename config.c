@@ -1674,6 +1674,27 @@ parse_section_cursor(struct context *ctx)
     else if (streq(key, "underline-thickness"))
         return value_to_pt_or_px(ctx, &conf->cursor.underline_thickness);
 
+    /*
+     * Carbonian: [cursor].color, removed upstream in 1.26, is read as
+     * [colors-dark].cursor, without a deprecation warning. It goes,
+     * with the [colors] alias below, once Carbonian's palette.py writes
+     * the [colors-dark] format (the palette file is machine-written: a
+     * warning on every start would only be noise).
+     */
+    else if (streq(key, "color")) {
+        if (!value_to_two_colors(
+                ctx,
+                &conf->colors_dark.cursor.text,
+                &conf->colors_dark.cursor.cursor,
+                false))
+        {
+            return false;
+        }
+
+        conf->colors_dark.use_custom.cursor = true;
+        return true;
+    }
+
     else {
         LOG_CONTEXTUAL_ERR("not a valid option: %s", key);
         return false;
@@ -3156,6 +3177,7 @@ enum section {
     SECTION_ENVIRONMENT,
     SECTION_TWEAK,
     SECTION_TOUCH,
+    SECTION_COLORS_CARBONIAN,
 
     SECTION_COUNT,
 };
@@ -3188,6 +3210,15 @@ static const struct {
     [SECTION_ENVIRONMENT] =     {&parse_section_environment, "environment"},
     [SECTION_TWEAK] =           {&parse_section_tweak, "tweak"},
     [SECTION_TOUCH] =           {&parse_section_touch, "touch"},
+
+    /*
+     * Carbonian: [colors], removed upstream in 1.28, is parsed as
+     * [colors-dark] (the same keys: palette, dim, sixel, selection,
+     * alpha, alpha-mode, cursor, urls, ...), without a deprecation
+     * warning, during Carbonian's switch. It goes once palette.py writes
+     * [colors-dark]; see [cursor].color in parse_section_cursor().
+     */
+    [SECTION_COLORS_CARBONIAN] = {&parse_section_colors_dark, "colors"},
 };
 
 static_assert(ALEN(section_info) == SECTION_COUNT, "section info array size mismatch");
