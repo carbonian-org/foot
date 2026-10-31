@@ -565,8 +565,10 @@ blend_new_image_over_old(const struct terminal *term,
     /* Create a new pixmap */
     int stride = new_width * sizeof(uint32_t);
     uint32_t *new_data = xmalloc(stride * new_height);
+    /* the new image's own format: a kitty graphics picture is always
+     * a8r8g8b8, even when sixels use a 10-bit format */
     pixman_image_t *pix2 = pixman_image_create_bits_no_clear(
-        term->sixel.pixman_fmt, new_width, new_height, new_data, stride);
+        pixman_image_get_format(*pix), new_width, new_height, new_data, stride);
 
 #if defined(_DEBUG)
     /* Fill new image with an easy-to-recognize color (green) */
@@ -729,7 +731,8 @@ sixel_overwrite(struct terminal *term, struct sixel *six,
         }
 
         pixman_image_t *new_pix = pixman_image_create_bits_no_clear(
-            term->sixel.pixman_fmt, new_width, new_height, new_data, new_width * sizeof(uint32_t));
+            pixman_image_get_format(six->original.pix),
+            new_width, new_height, new_data, new_width * sizeof(uint32_t));
 
         struct sixel new_six = {
             .pix = NULL,
@@ -1025,7 +1028,7 @@ sixel_sync_cache(const struct terminal *term, struct sixel *six)
 
         uint8_t *scaled_data = xmalloc(scaled_height * scaled_stride);
         pixman_image_t *scaled_pix = pixman_image_create_bits_no_clear(
-            term->sixel.pixman_fmt, scaled_width, scaled_height,
+            pixman_image_get_format(six->original.pix), scaled_width, scaled_height,
             (uint32_t *)scaled_data, scaled_stride);
 
         pixman_image_composite32(
