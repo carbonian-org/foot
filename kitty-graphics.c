@@ -643,6 +643,21 @@ place(struct terminal *term, const struct command *cmd, struct picture *pic,
         return err;
 
     const struct coord cursor = term->grid->cursor.point;
+
+    if (cmd->no_cursor) {
+        /* C=1 does not scroll (as in kitty): what would be below the
+         * bottom of the scrolling region (or of the screen) is cut */
+        const int bottom = cursor.row < term->scroll_region.end
+            ? term->scroll_region.end : term->rows;
+        const int avail = max(1, bottom - cursor.row) * term->cell_height;
+        height = min(height, avail);
+    }
+
+    if ((height + term->cell_height - 1) / term->cell_height > term->grid->num_rows) {
+        /* sixel_unhook() would drop it */
+        free(pixels);
+        return "EINVAL:the picture is taller than the scrollback";
+    }
     const bool scrolling = term->sixel.scrolling;
     const bool cursor_right = term->sixel.cursor_right_of_graphics;
     const bool transparent_bg = term->sixel.transparent_bg;
