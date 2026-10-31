@@ -1210,12 +1210,24 @@ static void
 resolve(const struct terminal *term, const struct row *row, int col,
         uint32_t *id, int *prow, int *pcol)
 {
-    struct mark m;
+    struct mark m, left;
     int start = col;
 
+    /*
+     * Back to where the run starts mattering: a placeholder with all
+     * three values, or one whose left neighbour is not a placeholder of
+     * the same picture, owes nothing to the cells on its left. So a row
+     * of placeholders that all carry their row and column is not read
+     * again from its start for each cell (that was quadratic per row).
+     */
+    read_cell(term, &row->cells[col], &m);
     while (start > 0 && col - start < 4096 &&
-           read_cell(term, &row->cells[start - 1], &m))
+           !(m.row >= 0 && m.col >= 0 && m.msb >= 0) &&
+           read_cell(term, &row->cells[start - 1], &left) && left.id == m.id)
+    {
         start--;
+        m = left;
+    }
 
     uint32_t prev_id = 0;
     int prev_row = 0, prev_col = -1, prev_msb = 0;
@@ -1236,7 +1248,8 @@ resolve(const struct terminal *term, const struct row *row, int col,
         have_prev = true;
     }
 
-    *id = prev_id | (uint32_t)(prev_msb & 0xff) << 24;
+    /* the third diacritic is a byte: past 255 it names no picture */
+    *id = prev_msb <= 0xff ? prev_id | (uint32_t)prev_msb << 24 : 0;
     *prow = prev_row;
     *pcol = prev_col;
 }
