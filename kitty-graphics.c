@@ -1,8 +1,13 @@
 #include "kitty-graphics.h"
 
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/epoll.h>
+#include <sys/timerfd.h>
 
 #include <png.h>
 #include <zlib.h>
@@ -15,6 +20,7 @@
 #include "base64.h"
 #include "composed.h"
 #include "debug.h"
+#include "fdm.h"
 #include "kitty-diacritics.h"
 #include "render.h"
 #include "sixel.h"
@@ -27,6 +33,9 @@
 
 /* The base64 payload of one picture (all its chunks) */
 #define MAX_PAYLOAD ((size_t)64 << 20)
+
+/* A chunked transfer with no chunk for this long is dropped */
+#define TRANSFER_TIMEOUT_S 10
 
 /*
  * The longest side of a picture, and of a placement, in pixels. A
@@ -54,6 +63,9 @@ struct command {
     unsigned no_cursor;       /* C=1: the cursor does not move */
     unsigned unicode;         /* U=1: unicode placeholders */
     unsigned more;            /* m=1: more chunks follow */
+
+    bool has_quiet;           /* q was given */
+    bool other_keys;          /* a key other than m and q was given */
 };
 
 struct picture {
@@ -86,6 +98,10 @@ struct kitty_graphics {
     size_t size;
     bool too_big;
 
+    /* an abandoned chunked transfer is dropped after TRANSFER_TIMEOUT_S */
+    int timer_fd;
+    time_t last_chunk;        /* CLOCK_MONOTONIC seconds */
+
     tll(struct picture) pictures;  /* the oldest first */
 };
 
@@ -105,6 +121,7 @@ state(struct terminal *term)
     if (term->kitty_graphics == NULL) {
         struct kitty_graphics *k = xcalloc(1, sizeof(*k));
         k->term = term;
+        k->timer_fd = -1;
         tll_push_back(stores, k);
         term->kitty_graphics = k;
     }
@@ -187,6 +204,9 @@ kitty_graphics_fini(struct terminal *term)
     forget(k, 0);
     free(k->payload);
 
+    if (k->timer_fd >= 0)
+        fdm_del(term->fdm, k->timer_fd);
+
     tll_foreach(stores, it) {
         if (it->item == k)
             tll_remove(stores, it);
@@ -218,6 +238,11 @@ parse(const char *s, size_t len, struct command *cmd,
         const char key = p[0];
         const char *v = p + 2;
         const size_t vlen = item_end - v;
+
+        if (key == 'q')
+            cmd->has_quiet = true;
+        else if (key != 'm')
+            cmd->other_keys = true;
 
         switch (key) {
         case 'a': case 't': case 'o': case 'd':
@@ -861,6 +886,69 @@ drop_transfer(struct kitty_graphics *k)
     }
 }
 
+static time_t
+now_s(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec;
+}
+
+static void
+arm_timer(struct kitty_graphics *k, time_t seconds)
+{
+    const struct itimerspec t = {.it_value = {.tv_sec = seconds}};
+    if (timerfd_settime(k->timer_fd, 0, &t, NULL) < 0)
+        LOG_ERRNO("failed to arm the kitty graphics transfer timer");
+}
+
+static bool
+fdm_transfer_timeout(struct fdm *fdm, int fd, int events, void *data)
+{
+    struct kitty_graphics *k = data;
+
+    uint64_t expirations;
+    if (read(fd, &expirations, sizeof(expirations)) < 0 &&
+        errno != EAGAIN && errno != EWOULDBLOCK)
+    {
+        LOG_ERRNO("failed to read the kitty graphics transfer timer");
+    }
+
+    if (!k->chunking)
+        return true;
+
+    const time_t idle = now_s() - k->last_chunk;
+    if (idle >= TRANSFER_TIMEOUT_S) {
+        LOG_DBG("dropping an abandoned chunked transfer");
+        drop_transfer(k);
+    } else
+        arm_timer(k, TRANSFER_TIMEOUT_S - idle);
+
+    return true;
+}
+
+/* A chunked transfer starts: its timeout runs */
+static void
+start_timer(struct terminal *term, struct kitty_graphics *k)
+{
+    k->last_chunk = now_s();
+
+    if (k->timer_fd < 0) {
+        int fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+        if (fd < 0) {
+            LOG_ERRNO("failed to create the kitty graphics transfer timer");
+            return;
+        }
+        if (!fdm_add(term->fdm, fd, EPOLLIN, &fdm_transfer_timeout, k)) {
+            close(fd);
+            return;
+        }
+        k->timer_fd = fd;
+    }
+
+    arm_timer(k, TRANSFER_TIMEOUT_S);
+}
+
 void
 kitty_graphics_apc_too_long(struct terminal *term, const char *s, size_t len)
 {
@@ -896,10 +984,20 @@ kitty_graphics_apc(struct terminal *term, const char *s, size_t len)
     }
 
     if (k->chunking) {
-        /* a later chunk: only its m (and q) count */
-        const unsigned more = cmd.more;
-        cmd = k->first;
-        cmd.more = more;
+        if (cmd.other_keys) {
+            /* not a chunk: a new command; the unfinished transfer is
+             * dropped, so that it cannot answer for this one */
+            LOG_DBG("dropping an unfinished chunked transfer");
+            drop_transfer(k);
+        } else {
+            /* a later chunk: only its m and q count */
+            const struct command chunk = cmd;
+            cmd = k->first;
+            cmd.more = chunk.more;
+            if (chunk.has_quiet)
+                cmd.quiet = chunk.quiet;
+            k->last_chunk = now_s();
+        }
     }
 
     append(k, payload, payload_len);
@@ -908,6 +1006,7 @@ kitty_graphics_apc(struct terminal *term, const char *s, size_t len)
         if (!k->chunking) {
             k->chunking = true;
             k->first = cmd;
+            start_timer(term, k);
         }
         return;
     }
