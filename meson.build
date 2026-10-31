@@ -146,8 +146,9 @@ math = cc.find_library('m')
 threads = [dependency('threads'), cc.find_library('stdthreads', required: false)]
 libepoll = dependency('epoll-shim', required: false)
 pixman = dependency('pixman-1')
-libpng = dependency('libpng')
-zlib = dependency('zlib')
+libpng = dependency('libpng', required: get_option('kitty-graphics'))
+zlib = dependency('zlib', required: get_option('kitty-graphics'))
+kitty_graphics = libpng.found() and zlib.found()
 wayland_protocols = dependency('wayland-protocols', version: '>=1.41',
                                fallback: 'wayland-protocols',
                                default_options: ['tests=false'])
@@ -163,6 +164,10 @@ endif
 
 if pixman.version().version_compare('>=0.46.0')
   add_project_arguments('-DHAVE_PIXMAN_RGBA_16', language: 'c')
+endif
+
+if kitty_graphics
+  add_project_arguments('-DFOOT_KITTY_GRAPHICS=1', language: 'c')
 endif
 
 tllist = dependency('tllist', version: '>=1.1.0', fallback: 'tllist')
@@ -278,11 +283,11 @@ vtlib = static_library(
   'cursor-shape.c', 'cursor-shape.h',
   'csi.c', 'csi.h',
   'dcs.c', 'dcs.h',
-  'kitty-graphics.c', 'kitty-graphics.h',
   'macros.h',
   'osc.c', 'osc.h',
   'sixel.c', 'sixel.h',
   'vt.c', 'vt.h',
+  kitty_graphics ? ['kitty-graphics.c', 'kitty-graphics.h'] : [],
   builtin_terminfo, srgb_funcs,
   wl_proto_src + wl_proto_headers,
   version,
@@ -447,6 +452,7 @@ summary(
     'Themes': get_option('themes'),
     'IME': get_option('ime'),
     'Grapheme clustering': utf8proc.found(),
+    'Kitty graphics': kitty_graphics,
     'utmp backend': utmp_backend,
     'utmp helper default path': utmp_default_helper_path,
     'Build terminfo': tic.found(),

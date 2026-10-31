@@ -1522,8 +1522,10 @@ test_section_tweak(void)
                 &conf.tweak.max_shm_pool_size);
 #endif
 
+#if defined(FOOT_KITTY_GRAPHICS)
     test_boolean(&ctx, &parse_section_tweak, "kitty-graphics",
                  &conf.tweak.kitty_graphics);
+#endif
 
     /* not test_uint32(): 0 is refused, and the size is in MiB */
     ctx.key = "kitty-graphics-max-pixels";
