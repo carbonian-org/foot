@@ -2988,6 +2988,9 @@ parse_section_tweak(struct context *ctx)
         return true;
     }
 
+    else if (streq(key, "render-workers-min-rows"))
+        return value_to_uint32(ctx, 10, &conf->tweak.render_workers_min_rows);
+
     else if (streq(key, "max-shm-pool-size-mb")) {
         uint32_t mb;
         if (!value_to_uint32(ctx, 10, &mb))
@@ -3731,6 +3734,7 @@ config_load(struct config *conf, const char *conf_path,
             .grapheme_width_method = GRAPHEME_WIDTH_DOUBLE,
             .delayed_render_lower_ns = 500000,         /* 0.5ms */
             .delayed_render_upper_ns = 16666666 / 2,   /* half a frame period (60Hz) */
+            .render_workers_min_rows = 8,
             .max_shm_pool_size = 512 * 1024 * 1024,
             .render_timer = RENDER_TIMER_NONE,
             .damage_whole_window = false,

@@ -21,6 +21,9 @@ bool render_resize(
     struct terminal *term, int width, int height, uint8_t resize_options);
 
 void render_refresh(struct terminal *term);
+/* Carbonian: the xdg_toplevel suspended state changed (see render.c) */
+void render_set_suspended(struct terminal *term, bool suspended);
+bool render_is_suspended(const struct terminal *term);
 void render_refresh_app_id(struct terminal *term);
 void render_refresh_icon(struct terminal *term);
 void render_refresh_csd(struct terminal *term);

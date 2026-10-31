@@ -964,6 +964,20 @@ shm_purge(struct buffer_chain *chain)
 }
 
 void
+shm_purge_spare(struct buffer_chain *chain, const struct buffer *keep)
+{
+    /* Only buffers nobody else references (the chain's own reference):
+     * not the compositor's (busy), not 'keep' (the last rendered) */
+    tll_foreach(chain->bufs, it) {
+        struct buffer_private *buf = it->item;
+        if (&buf->public == keep || buf->busy || buf->ref_count != 1)
+            continue;
+        if (buffer_unref_no_remove_from_chain(buf))
+            tll_remove(chain->bufs, it);
+    }
+}
+
+void
 shm_addref(struct buffer *_buf)
 {
     struct buffer_private *buf = (struct buffer_private *)_buf;

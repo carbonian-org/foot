@@ -1563,6 +1563,9 @@ test_section_tweak(void)
     test_float(&ctx, &parse_section_tweak, "bold-text-in-bright-amount",
                &conf.bold_in_bright.amount);
 
+    test_uint32(&ctx, &parse_section_tweak, "render-workers-min-rows",
+                &conf.tweak.render_workers_min_rows);
+
     test_uint32(&ctx, &parse_section_tweak, "min-stride-alignment",
                 &conf.tweak.min_stride_alignment);
 

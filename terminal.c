@@ -329,7 +329,9 @@ fdm_ptmx(struct fdm *fdm, int fd, int events, void *data)
         uint64_t lower_ns = term->conf->tweak.delayed_render_lower_ns;
         uint64_t upper_ns = term->conf->tweak.delayed_render_upper_ns;
 
-        if (lower_ns > 0 && upper_ns > 0) {
+        /* Carbonian: suspended (out of sight): only mark it for refresh,
+         * no timer wakeups; it renders when the state is cleared */
+        if (lower_ns > 0 && upper_ns > 0 && !render_is_suspended(term)) {
 #if PTMX_TIMING
             struct timespec now;
 

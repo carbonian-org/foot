@@ -1154,6 +1154,9 @@ xdg_surface_configure(void *data, struct xdg_surface *xdg_surface,
     if (was_suspended != win->is_suspended && term->visibility_reports)
         term_send_visibility_report(term);
 
+    if (was_suspended != win->is_suspended)
+        render_set_suspended(term, win->is_suspended);
+
     /*
      * Update opaque region if fullscreen state changed, also need to
      * render, since we use different buffer types with and without
@@ -1168,7 +1171,7 @@ xdg_surface_configure(void *data, struct xdg_surface *xdg_surface,
                                   term->render.refresh.grid ||
                                   term->render.pending.grid;
 
-    if (!will_render_soon) {
+    if (!will_render_soon || render_is_suspended(term)) {
         /*
          * If we didn't resize, and aren't refreshing for other
          * reasons, we won't be committing a new surface anytime

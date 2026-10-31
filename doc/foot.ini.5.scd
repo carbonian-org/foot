@@ -1906,6 +1906,16 @@ any of these options.
 	
 	Default: _yes_.
 
+*render-workers-min-rows*
+	Carbonian's fork. Frames with fewer dirty rows than this are
+	rendered on the main thread, without waking the render worker
+	threads (see *workers*); bigger frames use the workers. A
+	terminal that mostly updates a status line or a clock then wakes
+	once per frame instead of once per worker. 0 always uses the
+	workers, as upstream does.
+	
+	Default: _8_
+
 *delayed-render-lower*, *delayed-render-upper*
 	These two values control the timeouts (in nanoseconds) that are
 	used to mitigate screen flicker caused by clients writing large,

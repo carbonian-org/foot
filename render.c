@@ -3668,7 +3668,25 @@ grid_render(struct terminal *term)
     render_sixel_images(term, buf->pix[0], &damage, &cursor);
 
 
-    if (term->render.workers.count > 0) {
+    /*
+     * Carbonian: a small frame (a status line, a clock, the cursor)
+     * is rendered here, on the main thread, as with workers=0: waking
+     * every worker for one or two rows costs more wakeups than it
+     * saves time (on a Raspberry Pi 2, two thirds of an idle
+     * terminal's wakeups). Big frames still go to the workers.
+     */
+    bool use_workers = term->render.workers.count > 0;
+    if (use_workers && term->conf->tweak.render_workers_min_rows > 0) {
+        uint32_t dirty_rows = 0;
+        for (int r = 0; r < term->rows; r++) {
+            if (grid_row_in_view(term->grid, r)->dirty &&
+                ++dirty_rows >= term->conf->tweak.render_workers_min_rows)
+                break;
+        }
+        use_workers = dirty_rows >= term->conf->tweak.render_workers_min_rows;
+    }
+
+    if (use_workers) {
         mtx_lock(&term->render.workers.lock);
         term->render.workers.buf = buf;
         for (size_t i = 0; i < term->render.workers.count; i++)
@@ -3685,7 +3703,7 @@ grid_render(struct terminal *term)
 
         row->dirty = false;
 
-        if (term->render.workers.count > 0)
+        if (use_workers)
             tll_push_back(term->render.workers.queue, r);
 
         else {
@@ -3696,7 +3714,7 @@ grid_render(struct terminal *term)
     }
 
     /* Signal workers the frame is done */
-    if (term->render.workers.count > 0) {
+    if (use_workers) {
         for (size_t i = 0; i < term->render.workers.count; i++)
             tll_push_back(term->render.workers.queue, -1);
         mtx_unlock(&term->render.workers.lock);
@@ -4431,6 +4449,17 @@ frame_callback(void *data, struct wl_callback *wl_callback, uint32_t callback_da
     xassert(term->window->frame_callback == wl_callback);
     wl_callback_destroy(wl_callback);
     term->window->frame_callback = NULL;
+
+    if (unlikely(render_is_suspended(term))) {
+        /* Rendered when the suspended state is cleared */
+        term->render.refresh.grid |= term->render.pending.grid;
+        term->render.refresh.csd |= term->render.pending.csd;
+        term->render.refresh.search |= term->render.pending.search;
+        term->render.refresh.urls |= term->render.pending.urls;
+        term->render.pending.grid = term->render.pending.csd = false;
+        term->render.pending.search = term->render.pending.urls = false;
+        return;
+    }
 
     bool grid = term->render.pending.grid;
     bool csd = term->render.pending.csd;
@@ -5279,6 +5308,9 @@ fdm_hook_refresh_pending_terminals(struct fdm *fdm, void *data)
         if (term->render.app_sync_updates.enabled && !(csd | search | urls))
             continue;
 
+        if (unlikely(render_is_suspended(term)))
+            continue;   /* rendered when the suspended state is cleared */
+
         term->render.refresh.grid = false;
         term->render.refresh.csd = false;
         term->render.refresh.search = false;
@@ -5422,6 +5454,62 @@ void
 render_refresh(struct terminal *term)
 {
     term->render.refresh.grid = true;
+}
+
+/*
+ * Carbonian: xdg_toplevel's suspended state, which the compositor sets
+ * while the window is wholly out of sight (a hidden Carbonian panel).
+ *
+ * While suspended nothing is rendered: the PTY is still read and the grid
+ * still updated (the client must never block), but no delayed-render
+ * timer is armed and no frame is drawn; the refresh flags stay set. The
+ * spare shm buffers are released, the last rendered one is kept (the
+ * compositor shows it, and the next frame only repaints what changed).
+ * A window that has not rendered its first frame yet is never held back.
+ *
+ * When the state is cleared, a frame callback still pending (the
+ * compositor sends none to a hidden surface) is dropped and the frame is
+ * rendered at once, before the window shows.
+ */
+bool
+render_is_suspended(const struct terminal *term)
+{
+    return term->window->is_suspended && term->render.last_buf != NULL;
+}
+
+void
+render_set_suspended(struct terminal *term, bool suspended)
+{
+    if (suspended) {
+        if (term->delayed_render_timer.is_armed ||
+            term->delayed_render_timer.lower_fd >= 0)
+        {
+            struct itimerspec reset = {{0}};
+            if (term->delayed_render_timer.lower_fd >= 0)
+                timerfd_settime(term->delayed_render_timer.lower_fd, 0, &reset, NULL);
+            if (term->delayed_render_timer.upper_fd >= 0)
+                timerfd_settime(term->delayed_render_timer.upper_fd, 0, &reset, NULL);
+            if (term->delayed_render_timer.is_armed)
+                render_refresh(term);   /* output arrived, not yet drawn */
+            term->delayed_render_timer.is_armed = false;
+        }
+
+        render_wait_for_preapply_damage(term);
+        shm_purge_spare(term->render.chains.grid, term->render.last_buf);
+        return;
+    }
+
+    if (term->window->frame_callback != NULL) {
+        wl_callback_destroy(term->window->frame_callback);
+        term->window->frame_callback = NULL;
+        term->render.refresh.grid |= term->render.pending.grid;
+        term->render.refresh.csd |= term->render.pending.csd;
+        term->render.refresh.search |= term->render.pending.search;
+        term->render.refresh.urls |= term->render.pending.urls;
+        term->render.pending.grid = term->render.pending.csd = false;
+        term->render.pending.search = term->render.pending.urls = false;
+    }
+    render_refresh(term);   /* the fdm hook renders it after this round */
 }
 
 void

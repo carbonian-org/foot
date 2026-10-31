@@ -96,3 +96,5 @@ void shm_addref(struct buffer *buf);
 void shm_unref(struct buffer *buf);
 
 void shm_purge(struct buffer_chain *chain);
+/* Carbonian: destroy the chain's buffers the compositor does not hold, except 'keep' */
+void shm_purge_spare(struct buffer_chain *chain, const struct buffer *keep);
