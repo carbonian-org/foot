@@ -23,6 +23,11 @@ struct terminal;
  * 'cmd' is the APC string after its 'G', 'len' bytes, not terminated.
  */
 void kitty_graphics_apc(struct terminal *term, const char *cmd, size_t len);
+
+/* An APC G string longer than the parser keeps: 'cmd' is its start. The
+ * transfer in progress is dropped, and the sender answered with EFBIG */
+void kitty_graphics_apc_too_long(struct terminal *term, const char *cmd, size_t len);
+
 void kitty_graphics_fini(struct terminal *term);
 
 /* Unicode placeholders (U+10EEEE): render_cell() draws the picture's
