@@ -30,6 +30,17 @@
 /* What the pictures kept for a=p may take, decoded; the oldest go first */
 #define MAX_STORED ((size_t)256 << 20)
 
+/*
+ * The longest side of a picture, and of a placement, in pixels. A
+ * constant: the sixel limits (term->sixel.max_*) are not used, as any
+ * program may raise them with XTSMGRAPHICS. 10000 x 10000 x 4 bytes
+ * fits a 32-bit size_t, and every size is checked for overflow anyway.
+ */
+#define MAX_SIDE 10000u
+
+#define ERR_NOMEM "ENOMEM:out of memory"
+#define ERR_TOO_LARGE "EINVAL:the picture is too large"
+
 struct command {
     char action;              /* a: t (default), T, p, q, d */
     char medium;              /* t: d (direct) is the only one */
@@ -229,22 +240,38 @@ reply(struct terminal *term, const struct command *cmd, const char *msg)
     term_to_slave(term, buf, n);
 }
 
+/* a * b * c into *res; false if it does not fit in a size_t */
+static bool
+size_mul(size_t *res, size_t a, size_t b, size_t c)
+{
+    return !__builtin_mul_overflow(a, b, res) &&
+           !__builtin_mul_overflow(*res, c, res);
+}
+
 static bool
 too_large(const struct terminal *term, unsigned width, unsigned height)
 {
-    return width == 0 || height == 0 ||
-        width > term->sixel.max_width || height > term->sixel.max_height;
+    return width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE;
 }
 
 /* RGB or RGBA (sRGB) to premultiplied a8r8g8b8, in linear light when
- * the terminal blends in linear light (as the sixel colours are) */
+ * the terminal blends in linear light (as the sixel colours are); NULL
+ * when out of memory */
 static uint32_t *
 to_argb(const struct terminal *term, const uint8_t *src, int width, int height,
         int channels, bool *opaque)
 {
     const bool linear = render_do_linear_blending(term);
-    const size_t count = (size_t)width * height;
-    uint32_t *out = xmalloc(count * sizeof(uint32_t));
+    size_t count, bytes;
+    if (!size_mul(&count, width, height, 1) ||
+        !size_mul(&bytes, count, sizeof(uint32_t), 1))
+    {
+        return NULL;
+    }
+
+    uint32_t *out = malloc(bytes);
+    if (out == NULL)
+        return NULL;
     bool all_opaque = true;
 
     for (size_t i = 0; i < count; i++, src += channels) {
@@ -279,17 +306,31 @@ decode(const struct terminal *term, const struct command *cmd,
     uint8_t *inflated = NULL;
     const char *err = NULL;
 
+    /* the format first: the sizes below depend on it */
+    if (cmd->format != 24 && cmd->format != 32 && cmd->format != 100)
+        return "EINVAL:unsupported format";
+    if (cmd->compression != '\0' && cmd->compression != 'z')
+        return "EINVAL:unknown compression";
+
     if (cmd->compression == 'z') {
         if (cmd->format == 100)
             return "EINVAL:zlib-compressed PNG is not supported";
         if (cmd->width == 0 || cmd->height == 0)
             return "EINVAL:s and v are needed for raw pixels";
         if (too_large(term, cmd->width, cmd->height))
-            return "EINVAL:the picture is too large";
+            return ERR_TOO_LARGE;
 
-        uLongf want = (uLongf)cmd->width * cmd->height * (cmd->format / 8);
+        size_t want;
+        if (!size_mul(&want, cmd->width, cmd->height, cmd->format / 8) ||
+            want > (uLongf)-1)
+        {
+            return ERR_TOO_LARGE;
+        }
+
         uLongf got = want;
-        inflated = xmalloc(want);
+        inflated = malloc(want);
+        if (inflated == NULL)
+            return ERR_NOMEM;
 
         if (uncompress(inflated, &got, data, len) != Z_OK || got != want) {
             free(inflated);
@@ -298,25 +339,29 @@ decode(const struct terminal *term, const struct command *cmd,
 
         data = inflated;
         len = want;
-    } else if (cmd->compression != '\0')
-        return "EINVAL:unknown compression";
+    }
 
     switch (cmd->format) {
     case 24:
     case 32: {
         const int channels = cmd->format / 8;
+        size_t want;
 
         if (cmd->width == 0 || cmd->height == 0)
             err = "EINVAL:s and v are needed for raw pixels";
-        else if (too_large(term, cmd->width, cmd->height))
-            err = "EINVAL:the picture is too large";
-        else if (len != (size_t)cmd->width * cmd->height * channels)
+        else if (too_large(term, cmd->width, cmd->height) ||
+                 !size_mul(&want, cmd->width, cmd->height, channels))
+        {
+            err = ERR_TOO_LARGE;
+        } else if (len != want)
             err = "EINVAL:the data does not match s and v";
         else {
             pic->width = cmd->width;
             pic->height = cmd->height;
             pic->argb = to_argb(term, data, pic->width, pic->height,
                                 channels, &pic->opaque);
+            if (pic->argb == NULL)
+                err = ERR_NOMEM;
         }
         break;
     }
@@ -331,14 +376,22 @@ decode(const struct terminal *term, const struct command *cmd,
             break;
         }
 
-        if (too_large(term, png.width, png.height)) {
+        size_t size;
+        if (too_large(term, png.width, png.height) ||
+            !size_mul(&size, png.width, png.height, 4))
+        {
             png_image_free(&png);
-            err = "EINVAL:the picture is too large";
+            err = ERR_TOO_LARGE;
             break;
         }
 
         png.format = PNG_FORMAT_RGBA;
-        uint8_t *rgba = xmalloc(PNG_IMAGE_SIZE(png));
+        uint8_t *rgba = malloc(size);
+        if (rgba == NULL) {
+            png_image_free(&png);
+            err = ERR_NOMEM;
+            break;
+        }
 
         if (!png_image_finish_read(&png, NULL, rgba, 0, NULL)) {
             free(rgba);
@@ -351,12 +404,10 @@ decode(const struct terminal *term, const struct command *cmd,
         pic->height = png.height;
         pic->argb = to_argb(term, rgba, pic->width, pic->height, 4, &pic->opaque);
         free(rgba);
+        if (pic->argb == NULL)
+            err = ERR_NOMEM;
         break;
     }
-
-    default:
-        err = "EINVAL:unsupported format";
-        break;
     }
 
     free(inflated);
@@ -366,22 +417,38 @@ decode(const struct terminal *term, const struct command *cmd,
 /*
  * The picture scaled into box_w x box_h pixels, keeping its aspect
  * ratio: centred, transparent around it. Sets *opaque when it fills the
- * box and has no transparency.
+ * box and has no transparency. The box is at most MAX_SIDE square; NULL
+ * when out of memory.
  */
 static uint32_t *
 scale_into(const struct picture *pic, int box_w, int box_h, bool *opaque)
 {
+    xassert(box_w > 0 && box_h > 0);
+    xassert(box_w <= (int)MAX_SIDE && box_h <= (int)MAX_SIDE);
+
     const double pw = pic->width, ph = pic->height;
     const double scale = min(box_w / pw, box_h / ph);
-    const int w = min(box_w, max(1, (int)(pw * scale + 0.5)));
-    const int h = min(box_h, max(1, (int)(ph * scale + 0.5)));
+    const int w = min(box_w, max(1, (int)min(pw * scale + 0.5, (double)box_w)));
+    const int h = min(box_h, max(1, (int)min(ph * scale + 0.5, (double)box_h)));
     const size_t stride = (size_t)pic->width * sizeof(uint32_t);
 
-    uint32_t *out = xcalloc((size_t)box_w * box_h, sizeof(uint32_t));
+    uint32_t *out = calloc((size_t)box_w * box_h, sizeof(uint32_t));
+    if (out == NULL)
+        return NULL;
+
     pixman_image_t *src = pixman_image_create_bits_no_clear(
         PIXMAN_a8r8g8b8, pic->width, pic->height, pic->argb, stride);
     pixman_image_t *dst = pixman_image_create_bits_no_clear(
         PIXMAN_a8r8g8b8, box_w, box_h, out, box_w * sizeof(uint32_t));
+
+    if (src == NULL || dst == NULL) {
+        if (src != NULL)
+            pixman_image_unref(src);
+        if (dst != NULL)
+            pixman_image_unref(dst);
+        free(out);
+        return NULL;
+    }
 
     const double sx = pw / w, sy = ph / h;
     pixman_transform_t transform;
@@ -417,42 +484,52 @@ scale_into(const struct picture *pic, int box_w, int box_h, bool *opaque)
 /*
  * The pixels to place: the picture as it is, or scaled into c x r
  * cells. With one of c and r the other follows the aspect ratio; with
- * both the picture is letterboxed.
+ * both the picture is letterboxed. An error, or NULL with the pixels in
+ * *pixels.
  */
-static uint32_t *
+static const char *
 fitted(const struct terminal *term, const struct command *cmd,
-       const struct picture *pic, int *width, int *height, bool *opaque)
+       const struct picture *pic, uint32_t **pixels, int *width, int *height,
+       bool *opaque)
 {
+    *pixels = NULL;
+
     if (cmd->cols == 0 && cmd->rows == 0) {
         const size_t bytes = picture_bytes(pic);
-        uint32_t *copy = xmalloc(bytes);
+        uint32_t *copy = malloc(bytes);
+        if (copy == NULL)
+            return ERR_NOMEM;
         memcpy(copy, pic->argb, bytes);
+        *pixels = copy;
         *width = pic->width;
         *height = pic->height;
         *opaque = pic->opaque;
-        return copy;
+        return NULL;
     }
 
+    /* in 64 bits and in doubles, each side checked before it becomes an int */
     const double pw = pic->width, ph = pic->height;
-    int box_w, box_h;
+    const uint64_t cw = term->cell_width, ch = term->cell_height;
+    double box_w, box_h;
 
     if (cmd->rows == 0) {
-        box_w = cmd->cols * term->cell_width;
-        box_h = max(1, (int)(ph * box_w / pw + 0.5));
+        box_w = (double)(cmd->cols * cw);
+        box_h = ph * box_w / pw + 0.5;
     } else if (cmd->cols == 0) {
-        box_h = cmd->rows * term->cell_height;
-        box_w = max(1, (int)(pw * box_h / ph + 0.5));
+        box_h = (double)(cmd->rows * ch);
+        box_w = pw * box_h / ph + 0.5;
     } else {
-        box_w = cmd->cols * term->cell_width;
-        box_h = cmd->rows * term->cell_height;
+        box_w = (double)(cmd->cols * cw);
+        box_h = (double)(cmd->rows * ch);
     }
 
-    box_w = min(box_w, (int)term->sixel.max_width);
-    box_h = min(box_h, (int)term->sixel.max_height);
+    if (!(box_w >= 0. && box_w <= MAX_SIDE && box_h >= 0. && box_h <= MAX_SIDE))
+        return "EINVAL:the placement is too large";
 
-    *width = box_w;
-    *height = box_h;
-    return scale_into(pic, box_w, box_h, opaque);
+    *width = max(1, (int)box_w);
+    *height = max(1, (int)box_h);
+    *pixels = scale_into(pic, *width, *height, opaque);
+    return *pixels != NULL ? NULL : ERR_NOMEM;
 }
 
 /*
@@ -467,9 +544,12 @@ place(struct terminal *term, const struct command *cmd, const struct picture *pi
     if (term->sixel.image.data != NULL)
         return "EBUSY:a sixel picture is being received";
 
+    uint32_t *pixels;
     int width, height;
     bool opaque;
-    uint32_t *pixels = fitted(term, cmd, pic, &width, &height, &opaque);
+    const char *err = fitted(term, cmd, pic, &pixels, &width, &height, &opaque);
+    if (err != NULL)
+        return err;
 
     const struct coord cursor = term->grid->cursor.point;
     const bool scrolling = term->sixel.scrolling;
@@ -680,7 +760,13 @@ append(struct kitty_graphics *k, const char *data, size_t len)
         size_t size = max(k->size * 2, (size_t)4096);
         while (size < k->len + len + 4)
             size *= 2;
-        k->payload = xrealloc(k->payload, size);
+        size = min(size, MAX_PAYLOAD + 4);
+        char *payload = realloc(k->payload, size);
+        if (payload == NULL) {
+            k->too_big = true;
+            return;
+        }
+        k->payload = payload;
         k->size = size;
     }
 
@@ -877,6 +963,9 @@ kitty_graphics_draw_placeholder(struct terminal *term, pixman_image_t *pix,
 
     const int cw = term->cell_width, ch = term->cell_height;
 
+    if ((uint64_t)pic->vcols * cw > MAX_SIDE || (uint64_t)pic->vrows * ch > MAX_SIDE)
+        return;
+
     const int box_w = pic->vcols * cw, box_h = pic->vrows * ch;
 
     /* render workers draw cells in parallel: the first one makes the
@@ -893,6 +982,9 @@ kitty_graphics_draw_placeholder(struct terminal *term, pixman_image_t *pix,
     }
     uint32_t *data = pic->scaled_data;
     mtx_unlock(&term->render.workers.lock);
+
+    if (data == NULL)
+        return;
 
     pixman_image_t *src = pixman_image_create_bits_no_clear(
         PIXMAN_a8r8g8b8, box_w, box_h, data, box_w * sizeof(uint32_t));
