@@ -1,3 +1,39 @@
+foot (1.28.0+carbonian1) unstable; urgency=medium
+
+  * The fork follows upstream's latest release: rebased from 1.21.0 onto
+    1.28.0 (upstream's CHANGELOG.md lists 1.22.0 to 1.28.0; among them
+    the [colors-dark]/[colors-light] theme switch with SIGUSR1/SIGUSR2,
+    the xdg_toplevel suspended state and visibility reports (mode 2033),
+    --toplevel-tag, a four-sided pad and fixes for foot --server).
+  * Configuration: 1.28 no longer knows [colors] (now [colors-dark]) nor
+    [cursor] color= (now cursor= in [colors-dark], since 1.26), which the
+    palette include that carbonian-palette writes
+    (/var/lib/carbonian/palette/foot.ini) uses. The fork reads both as
+    aliases, without a warning, during Carbonian's switch: [colors] is
+    parsed as [colors-dark], [cursor] color as [colors-dark] cursor. They
+    go once palette.py writes the [colors-dark] format.
+  * Debian's patches: the two that Debian 1.28.0-1 still carries (zsh
+    completions in vendor-completions, a verbose PGO build log). utmp's
+    del argument with libutempter and the xdg-shell edge constraints are
+    upstream since 1.22.0, and are dropped.
+  * The fork's changes, carried over unchanged in behaviour:
+    - programming ligatures (tweak.ligatures, off by default);
+    - the kitty graphics protocol, pictures at the cursor and unicode
+      placeholders (tweak.kitty-graphics, off by default; built here with
+      -Dkitty-graphics=enabled), with every fix of the review of 30/10:
+      sizes checked for overflow, constant limits, a pixel budget and a
+      stored budget shared by a foot --server process, upstream's APC
+      parser with the tweak off, chunked transfers that cannot poison the
+      next command;
+    - sixel images keep their own pixel format when split, merged or
+      scaled (a kitty picture is a8r8g8b8 when sixels are 10-bit).
+  * kitty graphics: linear blending is asked of wayl_do_linear_blending(),
+    1.28's replacement for render_do_linear_blending().
+  * debian/control: libtllist-dev (>= 1.1.0) and libxkbcommon-dev
+    (>= 1.6.0), the minimums 1.28's meson.build asks for.
+
+ -- Carbonian Build <carbonian@localhost>  Fri, 30 Oct 2026 23:05:00 -0300
+
 foot (1.21.0+carbonian2) unstable; urgency=medium
 
   * The kitty graphics protocol (tweak.kitty-graphics, still off by
