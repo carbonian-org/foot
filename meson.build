@@ -1,5 +1,5 @@
 project('foot', 'c',
-        version: '1.21.0',
+        version: '1.28.0',
         license: 'MIT',
         meson_version: '>=0.59.0',
         default_options: [
@@ -12,6 +12,11 @@ is_debug_build = get_option('buildtype').startswith('debug')
 
 cc = meson.get_compiler('c')
 
+# Newer clang versions warns when using __COUNTER__ without -std=c2y
+if cc.has_argument('-Wc2y-extensions')
+  add_project_arguments('-Wno-c2y-extensions', language: 'c')
+endif
+
 if cc.has_function('memfd_create',
                    args: ['-D_GNU_SOURCE'],
                    prefix: '#include <sys/mman.h>')
@@ -23,6 +28,12 @@ if cc.has_function('execvpe',
                    args: ['-D_GNU_SOURCE'],
                    prefix: '#include <unistd.h>')
   add_project_arguments('-DEXECVPE', language: 'c')
+endif
+
+if cc.has_function('sigabbrev_np',
+                   args: ['-D_GNU_SOURCE'],
+                   prefix: '#include <string.h>')
+  add_project_arguments('-DSIGABBREV_NP', language: 'c')
 endif
 
 utmp_backend = get_option('utmp-backend')
@@ -85,7 +96,10 @@ add_project_arguments(
   cc.get_supported_arguments(
     ['-pedantic',
      '-fstrict-aliasing',
-     '-Wstrict-aliasing']),
+     '-Wstrict-aliasing']) +
+  (get_option('fanalyzer')
+    ? ['-fanalyzer']
+    : []),
   language: 'c',
 )
 
@@ -140,12 +154,16 @@ wayland_protocols = dependency('wayland-protocols', version: '>=1.41',
                                default_options: ['tests=false'])
 wayland_client = dependency('wayland-client')
 wayland_cursor = dependency('wayland-cursor')
-xkb = dependency('xkbcommon', version: '>=1.0.0')
+xkb = dependency('xkbcommon', version: '>=1.6.0')
 fontconfig = dependency('fontconfig')
 utf8proc = dependency('libutf8proc', required: get_option('grapheme-clustering'))
 
 if utf8proc.found()
   add_project_arguments('-DFOOT_GRAPHEME_CLUSTERING=1', language: 'c')
+endif
+
+if pixman.version().version_compare('>=0.46.0')
+  add_project_arguments('-DHAVE_PIXMAN_RGBA_16', language: 'c')
 endif
 
 if kitty_graphics
@@ -179,7 +197,16 @@ wl_proto_xml = [
   wayland_protocols_datadir / 'staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml',
   wayland_protocols_datadir / 'staging/xdg-system-bell/xdg-system-bell-v1.xml',
   wayland_protocols_datadir / 'staging/color-management/color-management-v1.xml',
-  ]
+]
+
+if (wayland_protocols.version().version_compare('>=1.43'))
+  wl_proto_xml += [wayland_protocols_datadir / 'staging/xdg-toplevel-tag/xdg-toplevel-tag-v1.xml']
+  add_project_arguments('-DHAVE_XDG_TOPLEVEL_TAG=1', language: 'c')
+endif
+if (wayland_protocols.version().version_compare('>=1.45'))
+  wl_proto_xml += [wayland_protocols_datadir / 'staging/ext-background-effect/ext-background-effect-v1.xml']
+  add_project_arguments('-DHAVE_EXT_BACKGROUND_EFFECT=1', language: 'c')
+endif
 
 foreach prot : wl_proto_xml
   wl_proto_headers += custom_target(
@@ -261,7 +288,7 @@ vtlib = static_library(
   'sixel.c', 'sixel.h',
   'vt.c', 'vt.h',
   kitty_graphics ? ['kitty-graphics.c', 'kitty-graphics.h'] : [],
-  builtin_terminfo, emoji_variation_sequences, srgb_funcs,
+  builtin_terminfo, srgb_funcs,
   wl_proto_src + wl_proto_headers,
   version,
   dependencies: [libepoll, pixman, libpng, zlib, fcft, tllist, wayland_client, xkb, utf8proc],
@@ -273,6 +300,7 @@ pgolib = static_library(
   'grid.c', 'grid.h',
   'selection.c', 'selection.h',
   'terminal.c', 'terminal.h',
+  emoji_variation_sequences,
   wl_proto_src + wl_proto_headers,
   dependencies: [libepoll, pixman, fcft, tllist, wayland_client, xkb, utf8proc],
   link_with: vtlib,
@@ -322,7 +350,8 @@ executable(
   'url-mode.c', 'url-mode.h',
   'user-notification.c', 'user-notification.h',
   'wayland.c', 'wayland.h', 'shm-formats.h',
-  wl_proto_src + wl_proto_headers, version,
+  'xkbcommon-vmod.h',
+  srgb_funcs, wl_proto_src + wl_proto_headers, version,
   dependencies: [math, threads, libepoll, pixman, wayland_client, wayland_cursor, xkb, fontconfig, utf8proc,
                  tllist, fcft],
   link_with: pgolib,
@@ -336,7 +365,7 @@ executable(
   'util.h',
   version,
   dependencies: [tllist, utf8proc],
-  link_with: common,
+  link_with: [common, misc],
   install: true)
 
 install_data(

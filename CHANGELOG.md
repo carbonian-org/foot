@@ -1,5 +1,17 @@
 # Changelog
 
+* [1.28.0](#1-28-0)
+* [1.27.0](#1-27-0)
+* [1.26.1](#1-26-1)
+* [1.26.0](#1-26-0)
+* [1.25.0](#1-25-0)
+* [1.24.0](#1-24-0)
+* [1.23.1](#1-23-1)
+* [1.23.0](#1-23-0)
+* [1.22.3](#1-22-3)
+* [1.22.2](#1-22-2)
+* [1.22.1](#1-22-1)
+* [1.22.0](#1-22-0)
 * [1.21.0](#1-21-0)
 * [1.20.2](#1-20-2)
 * [1.20.1](#1-20-1)
@@ -56,6 +68,618 @@
 * [1.2.2](#1-2-2)
 * [1.2.1](#1-2-1)
 * [1.2.0](#1-2-0)
+
+
+## 1.28.0
+
+### Added
+
+* Command line option `--class`, an alias for `--app-id`. Intended to
+  be used by scripts and similar that wants to launch terminal
+  instances in a terminal agnostic way ([#2368][2368]).
+* Support for [terminal visibility
+  reports](https://rockorager.dev/misc/visibility-reports/), using the
+  Wayland `xdg_toplevel` suspended state.
+* Support for `wl_fixes::ack_global_remove()`.
+
+[2368]: https://codeberg.org/dnkl/foot/issues/2368
+
+
+### Changed
+
+* Do not allow codepoints to be merged into grapheme clusters directly
+  after a cursor move ([#2383][2383]).
+* Dracula theme updated to latest official, and light theme alucard
+  added.
+* Sixels: pan/pad clamped to 5 ([#2371][2371]).
+* Default URL regex changed to:
+  + allow single quotes (`'`) _inside_ the URL (but not at the end,
+    unless balanced).
+  + require at least one character inside balanced `[]`, `()`, `''` or
+    `""`.
+  ([#2417][2417]).
+* Foot now sets window urgency when a notification is activated, and
+  foot hasn't received an XDG activation token.
+* `-D,--working-directory` now supports `file://` URIs.
+
+[2383]: https://codeberg.org/dnkl/foot/issues/2383
+[2371]: https://codeberg.org/dnkl/foot/issues/2371
+[2417]: https://codeberg.org/dnkl/foot/issues/2417
+
+
+### Removed
+
+* `[colors]` and `[colors2]` config sections, and the corresponding
+  `color-theme-switch-1` and `color-theme-switch-2` key
+  bindings.
+
+  These were deprecated in 1.26.0, and were replaced by
+  `[colors-dark]`, `[colors-light]`, `color-theme-switch-dark` and
+  `color-theme-switch-light`.
+
+### Fixed
+
+* Out-of-bounds read when parsing URIs with malformed %-encoded
+  content ([#2353][2353]).
+* DECCRA not clamping or verifying the destination rectangle
+  ([#2352][2352]).
+* Empty selection clearing the clipboard ([#2327][2327]).
+* Require xkbcommon >= 1.6.0. This has been the case for a while, due
+  to our use of `XKB_KEYSYM_MAX`. Now it is formalized in
+  `meson.build` ([#2379][2379]).
+* Block selection area incorrectly updated when selecting back
+  across the starting column.
+* Passing a very large value as CHT/CBT argument hangs the terminal
+  ([#2360][2360]).
+* Sixel: crash when using a shared palette and gamma-correct blending
+  has been enabled, or foot is using 10-bit surface ([#2370][2370]).
+* Kitty text-size protocol: fix crash when text is zero-length
+  ([#2364][2364]).
+* Escape quotes in file names being DnD:ed on the command line
+  ([#2363][2363]).
+* Crash in `--server` mode, when a tracked notification is closed
+  after the associated terminal instance has been closed
+  ([#2397][2397]).
+* Incorrect word boundary detection when selection words with a
+  multi-column character in the last column ([#2411][2411]).
+* `reallocarray()` is no longer required, so as to support platforms
+  where libc doesn't include it (e.g. Termux + Android API < 29).
+* Crash in `select-quote` when the right-side quote appeared right
+  after a newline, in column 0 ([#2405][2405]).
+* Resizing a terminal window may break current selection.
+* Crash when closing a window that touch input focus.
+* Application mouse grabbing not working when there is no keymap
+  available.
+* Crash when a buggy compositor sends a `keyboard_enter()` event with
+  a `NULL` surface ([#2438][2438]).
+* Crash when clicking without moving the mouse after resizing the
+  window, and the clicked area is now outside the cell grid
+  ([#2435][2435]).
+* Modifiers in mouse-bindings colliding with the modifiers in
+  `selection-override-modifiers` not always detected.
+* `selection-override-modifiers=none` preventing applications from
+  grabbing the mouse.
+
+[2353]: https://codeberg.org/dnkl/foot/issues/2353
+[2352]: https://codeberg.org/dnkl/foot/issues/2352
+[2327]: https://codeberg.org/dnkl/foot/issues/2327
+[2379]: https://codeberg.org/dnkl/foot/issues/2379
+[2360]: https://codeberg.org/dnkl/foot/issues/2360
+[2370]: https://codeberg.org/dnkl/foot/issues/2370
+[2364]: https://codeberg.org/dnkl/foot/issues/2364
+[2363]: https://codeberg.org/dnkl/foot/issues/2363
+[2397]: https://codeberg.org/dnkl/foot/issues/2397
+[2411]: https://codeberg.org/dnkl/foot/issues/2411
+[2405]: https://codeberg.org/dnkl/foot/issues/2405
+[2438]: https://codeberg.org/dnkl/foot/issues/2438
+[2435]: https://codeberg.org/dnkl/foot/issues/2435
+
+
+### Contributors
+
+* 0WD0
+* airkoala
+* aloires
+* Campbell Barton
+* CismonX
+* Craig Barnes
+* Emily Vlasics
+* fhqh
+* K4
+* koru
+* lumerue
+* Marinus Klasen
+* sentriz
+* Tim Culverhouse
+
+
+## 1.27.0
+
+### Added
+
+* `url.style=none|single|double|curly|dotted|dashed` option added,
+  allowing you to configure how URL underlines are drawn. The default
+  is `dotted` ([#2302][2302]).
+
+[2302]: https://codeberg.org/dnkl/foot/issues/2302
+
+
+### Changed
+
+* URL underlines are now dotted by default, instead of plain
+  underlines. This can be changed with the new `url.style` option.
+* If the cursor foreground and background colors are identical, use
+  the current cell's foreground and background colors (inverted),
+  instead of the default foreground and background colors
+  ([#2323][2323]).
+
+[2323]: https://codeberg.org/dnkl/foot/issues/2323
+
+
+### Fixed
+
+* Other output (key presses, query replies etc) being mixed with paste
+  data, both interactive pastes and OSC-52 ([#2307][2307]).
+* Scrollback search not working correctly when the terminal
+  application has enabled the kitty keyboard protocol with release
+  event reporting ([#2316][2316]).
+* Keypad escapes in the legacy keyboard protocol ignoring the shift
+  modifier ([#2324][2324]).
+* Crash when querying the kitty notification protocol (OSC-99, with
+  `p=?`) ([#2335][2335]).
+
+[2307]: https://codeberg.org/dnkl/foot/issues/2307
+[2316]: https://codeberg.org/dnkl/foot/issues/2316
+[2324]: https://codeberg.org/dnkl/foot/issues/2324
+[2335]: https://codeberg.org/dnkl/foot/issues/2335
+
+
+## 1.26.1
+
+### Fixed
+
+* Wrong documented default value for `initial-color-theme` in
+  `foot.ini(5)` ([#2292][2292]).
+* Occasional crashes when closing a window and
+  `tweak.pre-apply-damage=yes` (the default) ([#2288][2288]).
+
+[2292]: https://codeberg.org/dnkl/foot/issues/2292
+[2288]: https://codeberg.org/dnkl/foot/issues/2288
+
+
+### Contributors
+
+* Roshless
+* vlkrs
+
+
+## 1.26.0
+
+### Added
+
+* `toplevel-tag` option (and `--toplevel-tag` command line options to
+  `foot` and `footclient`), allowing you to set a custom toplevel
+  tag. The compositor must implement the new `xdg-toplevel-tag-v1`
+  Wayland protocol ([#2212][2212]).
+* `[colors-dark]` section to `foot.ini`. Replaces `[colors]`.
+* `[colors-light]` section to `foot.ini`. Replaces `[colors2]`.
+* `XTGETTCAP`: added `query-os-name`, returning the OS foot is
+  compiled for (e.g. _'Linux'_) ([#2209][2209]).
+* `pad` option now supports 4-directional padding format:
+  `LEFTxTOPxRIGHTxBOTTOM` (e.g., `20x10x20x10`).
+* `--config=PATH` option is now automatically passed to new
+  terminals spawned via `spawn-terminal` action ([#2259][2259]).
+* Preliminary (untested) support for background blur via the new
+  `ext-background-effect-v1` protocol. Enable by setting
+  `colors-{dark,light}.blur=yes`. Foot needs to have been **built**
+  against `wayland-protocols >= 1.45`, and the compositor **must**
+  implement the `ext-background-effect-v1` protocol, **and** the
+  `blur` effect.
+
+[2212]: https://codeberg.org/dnkl/foot/issues/2212
+[2209]: https://codeberg.org/dnkl/foot/issues/2209
+[2259]: https://codeberg.org/dnkl/foot/pulls/2259
+
+
+### Changed
+
+* When enabling _"focus mode"_ (private mode 1004), foot now sends a
+  focus event immediately, to inform the application what the current
+  state is ([#2202][2202]).
+* Scrollback search is now case sensitive when the search string
+  contains at least one upper case character.
+* Mouse tracking in SGR pixel mode no longer emits negative column/row
+  pixel values ([#2226][2226]).
+* Foot now always uses ARGB SHM surfaces. In earlier versions, XRGB
+  surfaces were used for opaque surfaces. Unfortunately, several
+  compositors had issues when foot switched between ARGB and XRGB
+  surfaces (for example when switching color theme, or toggling
+  fullscreen).
+
+[2202]: https://codeberg.org/dnkl/foot/issues/2202
+[2226]: https://codeberg.org/dnkl/foot/issues/2226
+
+
+### Deprecated
+
+* `[colors]` section in `foot.ini`. Use `[colors-dark]` instead.
+* `[colors2]` section in `foot.ini`. Use `[colors-light]` instead.
+
+
+### Removed
+
+* `cursor.color` config option (deprecated in 1.23.0). Use
+  `colors-{dark,light}.cursor` instead.
+
+
+### Fixed
+
+* Search mode: composing keys not ignored.
+* Crash when triple-clicking a soft-wrapped line and there is a quote
+  character in the last column.
+* Crash when reverse-scrolling (terminfo capability `rin`) such that
+  the current viewport ends up outside the scrollback ([#2232][2232]).
+* Regression: visual glitches in rare circumstances.
+* Key release events for shortcuts being sent to the client
+  application (kitty keyboard protocol only) ([#2257][2257]).
+* Crash when application emits sixel RA with a height of 0, a width >
+  0, and then starts writing sixel data ([#2267][2267]).
+* Crash if shutting down terminal instance while a "pre-apply damage"
+  thread is running ([#2263][2263]).
+
+[2232]: https://codeberg.org/dnkl/foot/issues/2232
+[2257]: https://codeberg.org/dnkl/foot/issues/2257
+[2267]: https://codeberg.org/dnkl/foot/issues/2267
+[2263]: https://codeberg.org/dnkl/foot/issues/2263
+
+
+### Contributors
+
+* Andrei
+* Barinderpreet Singh
+* c4llv07e
+* Johannes Altmanninger
+* nariby
+* pi66
+* Ronan Pigott
+* Stéphane Klein
+* valoq
+* Whyme Lyu
+* Yaakov Selkowitz
+
+
+## 1.25.0
+
+### Added
+
+* Performance increased and input latency decreased on compositors
+  that do not release SHM buffers immediately ([#2188][2188]).
+* `colors{,2}.dim-blend-towards=black|white` option, allowing you to
+  select towards which color to blend when dimming text. Defaults to
+  `black` in `[colors]`, and `white` in `[colors2]` ([#2187][2187]).
+
+[2188]: https://codeberg.org/dnkl/foot/issues/2188
+[2187]: https://codeberg.org/dnkl/foot/issues/2187
+
+
+### Changed
+
+* SHM buffer sizes are now rounded up to nearest page size, and their
+  stride is always an even multiple of 256 bytes (by default,
+  configurable by setting `tweak.min-stride-alignment`). This allows
+  compositor to directly import foot's SHM buffers to the GPU, with
+  e.g. integrated graphics ([#2182][2182]).
+* Jump label colors in the modus-operandi theme, for improved
+  readability.
+
+[2182]: https://codeberg.org/dnkl/foot/issues/2182
+
+
+### Fixed
+
+* URL labels misplaces when URL contains double-width characters
+  ([#2179][2179]).
+* One space too much consumed when copying (or pipe:ing) contents with
+  tabs ([#2194][2194])
+* Ensure we render a new frame when changing fullscreen state. Before,
+  this was automatically done if the window was also resized. But, it
+  is possible for a compositor to change an application's fullscreen
+  state without resizing the window.
+
+[2179]: https://codeberg.org/dnkl/foot/issues/2179
+[2194]: https://codeberg.org/dnkl/foot/issues/2194
+
+
+### Contributors
+
+* Charalampos Mitrodimas
+* Matthias Heyman
+
+
+## 1.24.0
+
+### Added
+
+* The `uppercase-regex-insert` option controls whether an uppercase hint
+  character will insert the selected text into the prompt in `regex-copy`
+  or `show-urls-copy` mode. It defaults to `true`. ([#2159][2159]).
+
+[2159]: https://codeberg.org/dnkl/foot/issues/2159
+
+### Changed
+
+* The label letters are no longer sorted before being assigned to URLs
+  ([#2140][2140]).
+* Sending SIGUSR1/SIGUSR2 to a `foot --server` process now causes
+  newly spawned client instances to use the selected theme, instead of
+  the original one.
+* SIGUSR1/SIGUSR2 can now be sent to `footclient` processes, to change
+  the theme of that particular instance ([#2156][2156]).
+
+[2156]: https://codeberg.org/dnkl/foot/issues/2156
+
+
+### Fixed
+
+* Invalid configuration values overriding valid ones in surprising
+  ways.
+* Bug where the libutempter utmp backend did not record logouts
+  correctly.
+
+### Contributors
+
+* Ryan Roden-Corrent
+* Tobias Mock
+
+
+## 1.23.1
+
+### Changed
+
+* URL labels are now assigned in reverse order, from bottom to
+  top. This ensures the **last** URL (which is often the one you are
+  interested in) is always assigned the same key ([#2140][2140]).
+* Sending `SIGUSR1` no longer **toggles** between `[colors]` and
+  `[colors2]`, but explicitly changes to `[colors]`. `SIGUSR2` changes
+  to `[colors2]` ([#2144][2144]).
+
+[2140]: https://codeberg.org/dnkl/foot/issues/2140
+[2144]: https://codeberg.org/dnkl/foot/issues/2144
+
+
+### Fixed
+
+* 10-bit surfaces sometimes used instead of 16-bit.
+* OSC-104/110/111/112/117/119 (reset colors) not taking the currently
+  active theme into account.
+
+
+## 1.23.0
+
+### Added
+
+* `colors2` config section. This section duplicates the `colors`
+  section, and lets you define an alternative color theme.
+* `key-bindings.color-theme-switch-1`,
+  `key-bindings.color-theme-switch-2` and
+  `key-bindings.color-theme-toggle` key bindings. These can be used to
+  switch between the primary and alternative color themes. They are
+  not bound by default.
+* Sending `SIGUSR1` to the foot process now triggers a theme switch
+  (in server mode, **all** instances toggles their themes).
+* Support for private mode 2031 - [_Dark and Light Mode
+  Detection_](https://contour-terminal.org/vt-extensions/color-palette-update-notifications/)
+  ([#2025][2025])
+* Added `initial-color-theme=1|2` config option. `1` uses colors from
+  the `[colors]` section, `2` uses `[colors2]`.
+* Combined dark/light theme files for (dark variant is the default,
+  set `initial-color-theme=2` to use the light variant by default):
+  - gruvbox
+  - nvim
+  - paper-color
+  - selenized
+  - solarized
+* `regex-copy`/`show-urls-copy` will copy and paste the selected text if the hint
+  is completed with an uppercase character ([#1975][1975]).
+* `16-bit` to `tweak.surface-bit-depth`. Makes foot use 16-bit image
+  buffers. They provide the necessary color precision required by
+  `gamma-correct-blending=yes`.
+* New cursor shapes, from `cursor-shape-v1` version 2.
+* `center-when-fullscreen` and `center-when-maximized-and-fullscreen`
+  to the `pad` option. This allows you to configure when the grid is
+  centered in more detail ([#2111][2111]).
+
+[2025]: https://codeberg.org/dnkl/foot/issues/2025
+[1975]: https://codeberg.org/dnkl/foot/issues/1975
+[2111]: https://codeberg.org/dnkl/foot/issues/2111
+
+
+### Changed
+
+* `cursor.color` moved to `colors.cursor`.
+* OSC-11 without an alpha value will now restore the configured
+  (i.e. from `foot.ini`) alpha, rather than keeping whatever the
+  current alpha value is, unchanged.
+* `gamma-correct-blending=yes` now defaults to `16-bit` image buffers,
+  instead of `10-bit`.
+* Allow setting either selection background, or selection foreground,
+  only ([#1846][1846]).
+* Drop required version of libxkbcommon from 1.8.0 back to 1.0.0
+  ([#2103][2103]).
+* OSC-52: an empty payload now clears the clipboard.
+* DA (Device Attributes): include `52` in the reply, to indicate
+  OSC-52 support (when at least _copy_ has been enabled in
+  `security.osc52`).
+
+[1846]: https://codeberg.org/dnkl/foot/issues/1846
+[2103]: https://codeberg.org/dnkl/foot/issues/2103
+
+
+### Deprecated
+
+* `cursor.color` config option; use `colors.cursor` instead.
+
+
+### Removed
+
+* Subsurface unmap quirk for Sway. This was a workaround added in
+  1.12.1, for Sway issue [#6960][sway-6960].
+
+
+### Fixed
+
+* `REP`: wrong width of repeated multi-codepoint graphemes.
+* Incorrect surface commit after a configure event, under certain
+  conditions ([#2105][2105]).
+
+[2105]: https://codeberg.org/dnkl/foot/issues/2105
+
+
+### Contributors
+
+* Chen Mulong
+* Kirill Primak
+* Ryan Roden-Corrent
+* tokyo4j
+
+
+## 1.22.3
+
+### Added
+
+* `auto` to the `tweak.surface-bit-depth` option.
+
+
+### Changed
+
+* `gamma-correct-blending` now defaults to `no` instead of `yes`.
+* `tweak.surface-bit-depth` default value changed to `auto`; uses
+  10-bit surfaces when `gamma-correct-blending=yes`, and 8-bit
+  surfaces otherwise.
+
+
+### Fixed
+
+* Inaccurate colors when `gamma-correct-blending=yes` ([#2082][2082]).
+
+[2082]: https://codeberg.org/dnkl/foot/issues/2082
+
+
+## 1.22.2
+
+### Changed
+
+* `gamma-correct-blending=yes` now uses a pure gamma 2.2 transfer
+  function, instead of the piece-wise sRGB transfer function, to match
+  what compositors do.
+
+
+### Fixed
+
+* Wrong colors when `gamma-correct-blending=yes` (the default when
+  there is compositor support). Note that some colors will still be
+  off by a **very** small amount, due to loss of precision when
+  converting to a linear color space. ([#2035][2035]).
+
+[2035]: https://codeberg.org/dnkl/foot/issues/2035
+
+
+## 1.22.1
+
+### Fixed
+
+* `colors.alpha-mode=matching` not working as intended.
+* Grapheme shaping was allowed to be "enabled" at runtime, even though
+  disabled at compile time. This caused mis-rendering of certain
+  codepoints ([#2039][2039]).
+* Keyboard modifiers not being reset on keyboard leave events
+  ([#2034][2034]).
+* Fallback font (and possibly wrong color) being used when a character
+  was followed by a zero-width grapheme breaking codepoint (for
+  example, _LEFT-TO-RIGHT MARK_) ([#2049][2049]).
+* Regression: alpha applied to inversed text/selections
+  ([#2073][2073]).
+
+[2039]: https://codeberg.org/dnkl/foot/issues/2039
+[2034]: https://codeberg.org/dnkl/foot/issues/2034
+[2049]: https://codeberg.org/dnkl/foot/issues/2049
+[2073]: https://codeberg.org/dnkl/foot/issues/2073
+
+
+### Contributors
+
+* Jan Palus
+* valoq
+
+
+## 1.22.0
+
+### Added
+
+* Support for toplevel edge constraints. When the compositor indicates
+  the toplevel has edge constraints, foot will not allow the window to
+  be resized (via CSDs) in the constrained directions.
+* Virtual modifiers (e.g. `Alt` instead of `Mod1`, `Super` instead of
+  `Mod4` etc) in key bindings are now recognized as being virtual, and
+  are automatically mapped to the corresponding real modifier. This
+  means you can use e.g. `Alt+b` instead of `Mod1+b`.
+* `alpha-mode` option to `foot.ini`. Defaults to `default`. This
+  config changes how alpha is handled on background colours not set by
+  the terminal.(e.g. vim) ([#2026](2026))
+
+[2026]: https://codeberg.org/dnkl/foot/issues/2026
+
+
+### Changed
+
+* UTF-8 error recovery now discards fewer bytes.
+* Auto-calculated dimmed and brightened colors (e.g. when custom dim
+  colors has not configured) is now done by linear RGB interpolation,
+  rather than converting to HSL and adjusting the luminance
+  ([#2006][2006]).
+* Virtual modifiers in keyboard events from the compositor are now
+  supported. This works around various issues seen when running foot
+  under mutter (GNOME) ([#2009][2009]):
+  - Some key combinations generating the wrong escape sequence in the
+    kitty keyboard protocol.
+  - some of foot's default shortcuts not working (mainly those using
+    `Mod1`) out of the box.
+* Default URL regex changed to a much more strict variant
+  ([#2016][2016]). You can manually set the [old
+  one](https://codeberg.org/dnkl/foot/src/tag/1.21.0/foot.ini#L72), if
+  you prefer it over the new regex.
+* A tiled window can now be resized in the corners (via CSDs), unless
+  the compositor has indicated the toplevel has edge constraints.
+
+[2006]: https://codeberg.org/dnkl/foot/issues/2006
+[2009]: https://codeberg.org/dnkl/foot/issues/2009
+[2016]: https://codeberg.org/dnkl/foot/issues/2016
+
+
+### Fixed
+
+* Regression: assertion in `url-mode.c` when activating a second URL
+  via `show-urls-persistent` ([#2000][2000]).
+* Build failure (`srgb.h` not found) when doing a parallel build.
+* Regression: reflowing (changing the window size) removing empty
+  lines ([#2011][2011]).
+* `url/regex-copy` not handling double-width characters correctly
+  ([#2027][2027]).
+
+[2000]: https://codeberg.org/dnkl/foot/issues/2000
+[2011]: https://codeberg.org/dnkl/foot/issues/2011
+[2027]: https://codeberg.org/dnkl/foot/issues/2027
+
+
+### Contributors
+
+* Alex Xu (Hello71)
+* datsudo
+* Dominique Martinet
+* Fazzi
+* llyyr
+* Łukasz Wojniłowicz
+* Sam McCall
 
 
 ## 1.21.0
@@ -135,9 +759,9 @@
   enabled ([#1947][1947]).
 * Reflow of the cursor (active + saved) when at the end of the line
   with a pending wrap (LCF set) ([#1954][1954]).
-* Zero-width characters that also are grapheme breaks (e.g. U+200B,
+* ~~Zero-width characters that also are grapheme breaks (e.g. U+200B,
   ZERO WIDTH SPACE) being ignored (discarded and never stored in the
-  grid) ([#1960][1960]).
+  grid) ([#1960][1960]).~~ (reverted)
 * `--server=<FD>` not working on FreeBSD ([#1956][1956]).
 * Crash when resetting the terminal and an application had previously
   set a custom app ID ([#1963][1963])

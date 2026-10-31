@@ -114,7 +114,7 @@ consume_stdout(struct notification *notif, bool eof)
     while (left > 0) {
         line = data;
         size_t len = left;
-        char *eol = memchr(line, '\n', left);
+        char *eol = (char *)memchr(line, '\n', left);
 
         if (eol != NULL) {
             *eol = '\0';
@@ -233,10 +233,31 @@ fdm_notify_stdout(struct fdm *fdm, int fd, int events, void *data)
     return true;
 }
 
+struct done_context {
+    struct wayland *wayl;
+    struct terminal *term;
+};
+
 static void
 notif_done(struct reaper *reaper, pid_t pid, int status, void *data)
 {
-    struct terminal *term = data;
+    struct done_context *ctx = data;
+    const struct wayland *wayl = ctx->wayl;
+    const struct terminal *wanted_term = ctx->term;
+    free(ctx);
+
+    struct terminal *term = NULL;
+    tll_foreach(wayl->terms, it) {
+        if (it->item == wanted_term) {
+            term = it->item;
+            break;
+        }
+    }
+
+    if (term == NULL) {
+        LOG_WARN("notification closed, but the associated terminal instance is already gone");
+        return;
+    }
 
     tll_foreach(term->active_notifications, it) {
         struct notification *notif = &it->item;
@@ -247,13 +268,16 @@ notif_done(struct reaper *reaper, pid_t pid, int status, void *data)
                 notif->id != NULL ? notif->id : "<unset>");
 
         if (notif->activated && notif->focus) {
-            LOG_DBG("focus window on notification activation: \"%s\"",
-                    notif->xdg_token);
-
-            if (notif->xdg_token == NULL)
-                LOG_WARN("cannot focus window: no activation token available");
-            else
+            if (notif->xdg_token == NULL) {
+                /* No token so request our own and let the compositor decide focus vs. urgency */
+                LOG_DBG("set window urgency on notification activation (no XDG token available)");
+                if (!wayl_win_set_urgent(term->window))
+                    LOG_WARN("cannot focus window: no activation token available");
+            } else {
+                LOG_DBG("focus window on notification activation: \"%s\"",
+                        notif->xdg_token);
                 wayl_activate(term->wl, term->window, notif->xdg_token);
+            }
         }
 
         if (notif->activated && notif->report_activated) {
@@ -567,11 +591,18 @@ notify_notify(struct terminal *term, struct notification *notif)
                 &fdm_notify_stdout, (void *)term);
     }
 
+    struct done_context *ctx = NULL;
+    if (track_notification) {
+        ctx = xmalloc(sizeof(*ctx));
+        ctx->wayl = term->wl;
+        ctx->term = term;
+    }
+
     /* Redirect stdin to /dev/null, but ignore failure to open */
     int devnull = open("/dev/null", O_RDONLY);
     pid_t pid = spawn(
         term->reaper, NULL, argv, devnull, stdout_fds[1], -1,
-        track_notification ? &notif_done : NULL, (void *)term, NULL);
+        track_notification ? &notif_done : NULL, ctx, NULL);
 
     if (stdout_fds[1] >= 0) {
         /* Close write-end of stdout pipe */
@@ -649,9 +680,7 @@ notify_close(struct terminal *term, const char *id)
             }
 
             int devnull = open("/dev/null", O_RDONLY);
-            spawn(
-                term->reaper, NULL, argv, devnull, -1, -1,
-                NULL, (void *)term, NULL);
+            spawn(term->reaper, NULL, argv, devnull, -1, -1, NULL, NULL, NULL);
 
             if (devnull >= 0)
                 close(devnull);

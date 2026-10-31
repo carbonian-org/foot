@@ -41,7 +41,7 @@ execute_binding(struct seat *seat, struct terminal *term,
         return true;
 
     case BIND_ACTION_URL_TOGGLE_URL_ON_JUMP_LABEL:
-         term->urls_show_uri_on_jump_label = !term->urls_show_uri_on_jump_label;
+        term->url.show_uri_on_jump_label = !term->url.show_uri_on_jump_label;
         render_refresh_urls(term);
         return true;
 
@@ -67,11 +67,11 @@ spawn_url_launcher_with_token(struct terminal *term,
         return false;
     }
 
-    xassert(term->url_launch != NULL);
+    xassert(term->url.launch != NULL);
     bool ret = false;
 
     if (spawn_expand_template(
-            term->url_launch, 2,
+            term->url.launch, 2,
             (const char *[]){"url", "match"},
             (const char *[]){url, url},
             &argc, &argv))
@@ -84,8 +84,6 @@ spawn_url_launcher_with_token(struct terminal *term,
             free(argv[i]);
         free(argv);
     }
-
-    term->url_launch = NULL;
 
     close(dev_null);
     return ret;
@@ -110,7 +108,7 @@ static bool
 spawn_url_launcher(struct seat *seat, struct terminal *term, const char *url,
                    uint32_t serial)
 {
-    xassert(term->url_launch != NULL);
+    xassert(term->url.launch != NULL);
 
     struct spawn_activation_context *ctx = xmalloc(sizeof(*ctx));
     *ctx = (struct spawn_activation_context){
@@ -133,7 +131,7 @@ spawn_url_launcher(struct seat *seat, struct terminal *term, const char *url,
 
 static void
 activate_url(struct seat *seat, struct terminal *term, const struct url *url,
-             uint32_t serial)
+             uint32_t serial, bool paste_url_to_self)
 {
     char *url_string = NULL;
 
@@ -161,6 +159,15 @@ activate_url(struct seat *seat, struct terminal *term, const struct url *url,
 
     switch (url->action) {
     case URL_ACTION_COPY:
+        if (paste_url_to_self) {
+            if (term->bracketed_paste)
+                term_to_slave(term, "\033[200~", 6);
+
+            term_to_slave(term, url_string, strlen(url_string));
+
+            if (term->bracketed_paste)
+                term_to_slave(term, "\033[201~", 6);
+        }
         if (text_to_clipboard(seat, term, url_string, seat->kbd.serial)) {
             /* Now owned by our clipboard “manager” */
             url_string = NULL;
@@ -197,6 +204,7 @@ urls_input(struct seat *seat, struct terminal *term,
         for (size_t i = 0; i < raw_count; i++) {
             if (bind->k.sym == raw_syms[i]) {
                 execute_binding(seat, term, bind, serial);
+                seat->kbd.last_shortcut_sym = sym;
                 return;
             }
         }
@@ -210,6 +218,7 @@ urls_input(struct seat *seat, struct terminal *term,
             bind->mods == (mods & ~consumed))
         {
             execute_binding(seat, term, bind, serial);
+            seat->kbd.last_shortcut_sym = sym;
             return;
         }
 
@@ -225,16 +234,17 @@ urls_input(struct seat *seat, struct terminal *term,
         tll_foreach(bind->k.key_codes, code) {
             if (code->item == key) {
                 execute_binding(seat, term, bind, serial);
+                seat->kbd.last_shortcut_sym = sym;
                 return;
             }
         }
     }
 
-    size_t seq_len = c32len(term->url_keys);
+    size_t seq_len = c32len(term->url.keys);
 
     if (sym == XKB_KEY_BackSpace) {
         if (seq_len > 0) {
-            term->url_keys[seq_len - 1] = U'\0';
+            term->url.keys[seq_len - 1] = U'\0';
             render_refresh_urls(term);
         }
 
@@ -255,7 +265,7 @@ urls_input(struct seat *seat, struct terminal *term,
     bool is_valid = false;
     const struct url *match = NULL;
 
-    tll_foreach(term->urls, it) {
+    tll_foreach(term->url.list, it) {
         if (it->item.key == NULL)
             continue;
 
@@ -263,7 +273,7 @@ urls_input(struct seat *seat, struct terminal *term,
         const size_t key_len = c32len(it->item.key);
 
         if (key_len >= seq_len + 1 &&
-            c32ncasecmp(url->key, term->url_keys, seq_len) == 0 &&
+            c32ncasecmp(url->key, term->url.keys, seq_len) == 0 &&
             toc32lower(url->key[seq_len]) == toc32lower(wc))
         {
             is_valid = true;
@@ -275,7 +285,9 @@ urls_input(struct seat *seat, struct terminal *term,
     }
 
     if (match) {
-        activate_url(seat, term, match, serial);
+        // If the last hint character was uppercase, copy and paste
+        bool insert = term->conf->uppercase_regex_insert && wc == toc32upper(wc);
+        activate_url(seat, term, match, serial, insert);
 
         switch (match->action) {
         case URL_ACTION_COPY:
@@ -284,15 +296,15 @@ urls_input(struct seat *seat, struct terminal *term,
             break;
 
         case URL_ACTION_PERSISTENT:
-            term->url_keys[0] = U'\0';
+            term->url.keys[0] = U'\0';
             render_refresh_urls(term);
             break;
         }
     }
 
     else if (is_valid) {
-        xassert(seq_len + 1 <= ALEN(term->url_keys));
-        term->url_keys[seq_len] = wc;
+        xassert(seq_len + 1 <= ALEN(term->url.keys));
+        term->url.keys[seq_len] = wc;
         render_refresh_urls(term);
     }
 }
@@ -349,6 +361,9 @@ regex_detected(const struct terminal *term, enum url_action action,
                 wc_count = composed->count;
             }
 
+            else if (wc[0] >= CELL_SPACER)
+                continue;
+
             /* Convert wide character to utf8 */
             for (size_t i = 0; i < wc_count; i++) {
                 char buf[16];
@@ -356,6 +371,7 @@ regex_detected(const struct terminal *term, enum url_action action,
 
                 if (char_len == (size_t)-1)
                     continue;
+
 
                 for (size_t j = 0; j < char_len; j++) {
                     const size_t requires_size = vline->len + char_len;
@@ -413,9 +429,9 @@ regex_detected(const struct terminal *term, enum url_action action,
             const size_t end = start + mlen;
 
             LOG_DBG(
-                "regex match at row %d: %.*srow/col = %dx%d",
+                "regex match at row %d: %.*s (%zu bytes), row/col = %dx%d",
                 matches[1].rm_so, (int)mlen, &search_string[matches[1].rm_so],
-                v->map[start].row, v->map[start].col);
+                mlen, v->map[start].row, v->map[start].col);
 
             tll_push_back(
                 *urls,
@@ -538,19 +554,11 @@ void
 urls_collect(const struct terminal *term, enum url_action action,
              const regex_t *preg, bool osc8, url_list_t *urls)
 {
-    xassert(tll_length(term->urls) == 0);
+    xassert(tll_length(term->url.list) == 0);
     if (osc8)
         osc8_uris(term, action, urls);
     regex_detected(term, action, preg, urls);
     remove_overlapping(urls, term->grid->num_cols);
-}
-
-static int
-c32cmp_qsort_wrapper(const void *_a, const void *_b)
-{
-    const char32_t *a = *(const char32_t **)_a;
-    const char32_t *b = *(const char32_t **)_b;
-    return c32cmp(a, b);
 }
 
 static void
@@ -595,10 +603,6 @@ generate_key_combos(const struct config *conf,
     }
     free(hints);
 
-    /* Sorting is a kind of shuffle, since we're sorting on the
-     * *reversed* strings */
-    qsort(combos, count, sizeof(char32_t *), &c32cmp_qsort_wrapper);
-
     /* Reverse all strings */
     for (size_t i = 0; i < count; i++) {
         const size_t len = c32len(combos[i]);
@@ -622,12 +626,12 @@ urls_assign_key_combos(const struct config *conf, url_list_t *urls)
 
     size_t combo_idx = 0;
 
-    tll_foreach(*urls, it) {
+    tll_rforeach(*urls, it) {
         bool id_already_seen = false;
 
         /* Look for already processed URLs where both the URI and the
          * ID matches */
-        tll_foreach(*urls, it2) {
+        tll_rforeach(*urls, it2) {
             if (&it->item == &it2->item)
                 break;
 
@@ -647,7 +651,7 @@ urls_assign_key_combos(const struct config *conf, url_list_t *urls)
          * them; if so, reuse the *same* key combo.
          */
         bool url_already_seen = false;
-        tll_foreach(*urls, it2) {
+        tll_rforeach(*urls, it2) {
             if (&it->item == &it2->item)
                 break;
 
@@ -667,7 +671,7 @@ urls_assign_key_combos(const struct config *conf, url_list_t *urls)
         free(combos[i]);
 
 #if defined(_DEBUG) && LOG_ENABLE_DBG
-    tll_foreach(*urls, it) {
+    tll_rforeach(*urls, it) {
         if (it->item.key == NULL)
             continue;
 
@@ -686,7 +690,7 @@ tag_cells_for_url(struct terminal *term, const struct url *url, bool value)
     if (url->url_mode_dont_change_url_attr)
         return;
 
-    struct grid *grid = term->url_grid_snapshot;
+    struct grid *grid = term->url.grid_snapshot;
     xassert(grid != NULL);
 
     const struct coord *start = &url->range.start;
@@ -728,12 +732,12 @@ urls_render(struct terminal *term, const struct config_spawn_template *launch)
 {
     struct wl_window *win = term->window;
 
-    if (tll_length(win->term->urls) == 0)
+    if (tll_length(win->term->url.list) == 0)
         return;
 
     /* Disable IME while in URL-mode */
     if (term_ime_is_enabled(term)) {
-        term->ime_reenable_after_url_mode = true;
+        term->url.ime_reenable_after_url_mode = true;
         term_ime_disable(term);
     }
 
@@ -757,13 +761,13 @@ urls_render(struct terminal *term, const struct config_spawn_template *launch)
     term_damage_view(term);
 
     /* Snapshot the current grid */
-    term->url_grid_snapshot = grid_snapshot(term->grid);
+    term->url.grid_snapshot = grid_snapshot(term->grid);
 
     /* Remember which launcher to use */
-    term->url_launch = launch;
+    term->url.launch = launch;
 
     xassert(tll_length(win->urls) == 0);
-    tll_foreach(win->term->urls, it) {
+    tll_foreach(win->term->url.list, it) {
         struct wl_url url = {.url = &it->item};
         wayl_win_subsurface_new(win, &url.surf, false);
 
@@ -785,14 +789,14 @@ url_destroy(struct url *url)
 void
 urls_reset(struct terminal *term)
 {
-    if (likely(tll_length(term->urls) == 0)) {
-        xassert(term->url_grid_snapshot == NULL);
+    if (likely(tll_length(term->url.list) == 0)) {
+        xassert(term->url.grid_snapshot == NULL);
         return;
     }
 
-    grid_free(term->url_grid_snapshot);
-    free(term->url_grid_snapshot);
-    term->url_grid_snapshot = NULL;
+    grid_free(term->url.grid_snapshot);
+    free(term->url.grid_snapshot);
+    term->url.grid_snapshot = NULL;
 
     /*
      * Make sure "last cursor" doesn't point to a row in the just
@@ -808,24 +812,20 @@ urls_reset(struct terminal *term)
         tll_foreach(term->window->urls, it) {
             wayl_win_subsurface_destroy(&it->item.surf);
             tll_remove(term->window->urls, it);
-
-            /* Work around Sway bug - unmapping a sub-surface does not
-             * damage the underlying surface */
-            quirk_sway_subsurface_unmap(term);
         }
     }
 
-    tll_foreach(term->urls, it) {
+    tll_foreach(term->url.list, it) {
         url_destroy(&it->item);
-        tll_remove(term->urls, it);
+        tll_remove(term->url.list, it);
     }
 
-    term->urls_show_uri_on_jump_label = false;
-    memset(term->url_keys, 0, sizeof(term->url_keys));
+    term->url.show_uri_on_jump_label = false;
+    memset(term->url.keys, 0, sizeof(term->url.keys));
 
     /* Re-enable IME, if it was enabled before we entered URL-mode */
-    if (term->ime_reenable_after_url_mode) {
-        term->ime_reenable_after_url_mode = false;
+    if (term->url.ime_reenable_after_url_mode) {
+        term->url.ime_reenable_after_url_mode = false;
         term_ime_enable(term);
     }
 

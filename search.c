@@ -283,8 +283,13 @@ matches_cell(const struct terminal *term, const struct cell *cell, size_t search
     if (composed == NULL && base == 0 && term->search.buf[search_ofs] == U' ')
         return 1;
 
-    if (c32ncasecmp(&base, &term->search.buf[search_ofs], 1) != 0)
-        return -1;
+    if (hasc32upper(term->search.buf)) {
+        if (c32ncmp(&base, &term->search.buf[search_ofs], 1) != 0)
+            return -1;
+    } else {
+        if (c32ncasecmp(&base, &term->search.buf[search_ofs], 1) != 0)
+            return -1;
+    }
 
     if (composed != NULL) {
         if (search_ofs + composed->count > term->search.len)
@@ -419,7 +424,7 @@ find_next(struct terminal *term, enum search_direction direction,
     return false;
 }
 
-static void
+void
 search_find_next(struct terminal *term, enum search_direction direction)
 {
     struct grid *grid = term->grid;
@@ -1370,13 +1375,13 @@ execute_binding(struct seat *seat, struct terminal *term,
 
     case BIND_ACTION_SEARCH_CLIPBOARD_PASTE:
         text_from_clipboard(
-            seat, term, &from_clipboard_cb, &from_clipboard_done, term);
+            seat, term, false, &from_clipboard_cb, &from_clipboard_done, term);
         *update_search_result = *redraw = true;
         return true;
 
     case BIND_ACTION_SEARCH_PRIMARY_PASTE:
         text_from_primary(
-            seat, term, &from_clipboard_cb, &from_clipboard_done, term);
+            seat, term, false, &from_clipboard_cb, &from_clipboard_done, term);
         *update_search_result = *redraw = true;
         return true;
 
@@ -1428,6 +1433,7 @@ search_input(struct seat *seat, struct terminal *term,
                                     &update_search_result, &search_direction,
                                     &redraw))
                 {
+                    seat->kbd.last_shortcut_sym = sym;
                     goto update_search;
                 }
                 return;
@@ -1446,6 +1452,7 @@ search_input(struct seat *seat, struct terminal *term,
                                 &update_search_result, &search_direction,
                                 &redraw))
             {
+                seat->kbd.last_shortcut_sym = sym;
                 goto update_search;
             }
             return;
@@ -1465,6 +1472,7 @@ search_input(struct seat *seat, struct terminal *term,
                                     &update_search_result, &search_direction,
                                     &redraw))
                 {
+                    seat->kbd.last_shortcut_sym = sym;
                     goto update_search;
                 }
                 return;
@@ -1479,7 +1487,8 @@ search_input(struct seat *seat, struct terminal *term,
         count = xkb_compose_state_get_utf8(
             seat->kbd.xkb_compose_state, (char *)buf, sizeof(buf));
         xkb_compose_state_reset(seat->kbd.xkb_compose_state);
-    } else if (compose_status == XKB_COMPOSE_CANCELLED) {
+    } else if (compose_status == XKB_COMPOSE_CANCELLED ||
+               compose_status == XKB_COMPOSE_COMPOSING) {
         count = 0;
     } else {
         count = xkb_state_key_get_utf8(

@@ -48,4 +48,5 @@ struct csd_data {
 
 struct csd_data get_csd_data(const struct terminal *term, enum csd_surface surf_idx);
 
-bool render_do_linear_blending(const struct terminal *term);
+void render_buffer_release_callback(struct buffer *buf, void *data);
+void render_wait_for_preapply_damage(struct terminal *term);

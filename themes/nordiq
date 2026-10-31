@@ -1,10 +1,8 @@
 # -*- conf -*-
 # Nordiq
 
-[cursor]
-color=eeeeee 9f515a
-
-[colors]
+[colors-dark]
+cursor=eeeeee 9f515a
 foreground=dbdee9
 background=0e1420
 regular0=5b6272

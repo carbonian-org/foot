@@ -2,10 +2,8 @@
 # Deus
 # Color palette based on: https://github.com/ajmwagar/vim-deus
 
-[cursor]
-color=2c323b eaeaea
-
-[colors]
+[colors-dark]
+cursor=2c323b eaeaea
 background=2c323b
 foreground=eaeaea
 regular0=242a32

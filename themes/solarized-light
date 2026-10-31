@@ -1,10 +1,11 @@
 # -*- conf -*-
 # Solarized light
 
-[cursor]
-color=fdf6e3 586e75
+[main]
+initial-color-theme=light
 
-[colors]
+[colors-light]
+cursor=                  fdf6e3 586e75
 background=              fdf6e3
 foreground=              657b83
 regular0=                eee8d5

@@ -3,10 +3,11 @@
 # author: Protesilaos Stavrou (https://protesilaos.com)
 # description: Light theme with warm colours (WCAG AA compliant)
 
-#[cursor]
-#color = f8f2e5 464340
+[main]
+initial-color-theme=light
 
-[colors]
+[colors-light]
+#cursor = f8f2e5 464340
 foreground = 464340
 background = f8f2e5
 regular0 = 464340

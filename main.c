@@ -33,6 +33,7 @@
 #include "util.h"
 #include "xmalloc.h"
 #include "xsnprintf.h"
+#include "uri.h"
 
 #if !defined(__STDC_UTF_32__) || !__STDC_UTF_32__
  #error "char32_t does not use UTF-32"
@@ -42,6 +43,33 @@ static bool
 fdm_sigint(struct fdm *fdm, int signo, void *data)
 {
     *(volatile sig_atomic_t *)data = true;
+    return true;
+}
+
+struct sigusr_context {
+    struct terminal *term;
+    struct server *server;
+};
+
+static bool
+fdm_sigusr(struct fdm *fdm, int signo, void *data)
+{
+    xassert(signo == SIGUSR1 || signo == SIGUSR2);
+
+    struct sigusr_context *ctx = data;
+
+    if (ctx->server != NULL) {
+        if (signo == SIGUSR1)
+            server_global_theme_switch_to_dark(ctx->server);
+        else
+            server_global_theme_switch_to_light(ctx->server);
+    } else {
+        if (signo == SIGUSR1)
+            term_theme_switch_to_dark(ctx->term);
+        else
+            term_theme_switch_to_light(ctx->term);
+    }
+
     return true;
 }
 
@@ -57,6 +85,7 @@ print_usage(const char *prog_name)
         "  -t,--term=TERM                           value to set the environment variable TERM to (" FOOT_DEFAULT_TERM ")\n"
         "  -T,--title=TITLE                         initial window title (foot)\n"
         "  -a,--app-id=ID                           window application ID (foot)\n"
+        "     --toplevel-tag=TAG                    set a custom toplevel tag\n"
         "  -m,--maximized                           start in maximized mode\n"
         "  -F,--fullscreen                          start in fullscreen mode\n"
         "  -L,--login-shell                         start shell as a login shell\n"
@@ -158,6 +187,7 @@ sanitize_signals(void)
 
 enum {
     PTY_OPTION = CHAR_MAX + 1,
+    TOPLEVEL_TAG_OPTION = CHAR_MAX + 2,
 };
 
 int
@@ -187,6 +217,8 @@ main(int argc, char *const *argv)
         {"term",                   required_argument, NULL, 't'},
         {"title",                  required_argument, NULL, 'T'},
         {"app-id",                 required_argument, NULL, 'a'},
+        {"class",                  required_argument, NULL, 'a'},
+        {"toplevel-tag",           required_argument, NULL, TOPLEVEL_TAG_OPTION},
         {"login-shell",            no_argument,       NULL, 'L'},
         {"working-directory",      required_argument, NULL, 'D'},
         {"font",                   required_argument, NULL, 'f'},
@@ -209,7 +241,7 @@ main(int argc, char *const *argv)
 
     bool check_config = false;
     const char *conf_path = NULL;
-    const char *custom_cwd = NULL;
+    char *custom_cwd = NULL;
     const char *pty_path = NULL;
     bool as_server = false;
     const char *conf_server_socket_path = NULL;
@@ -258,13 +290,39 @@ main(int argc, char *const *argv)
             tll_push_back(overrides, xstrjoin("app-id=", optarg));
             break;
 
+        case TOPLEVEL_TAG_OPTION:
+            tll_push_back(overrides, xstrjoin("toplevel-tag=", optarg));
+            break;
+
         case 'D': {
+            /* try to parse optarg as a local file URL. if it's not a
+               URL, use optarg directly */
+            char *scheme, *host, *path;
+            if (uri_parse(optarg, strlen(optarg), &scheme, NULL, NULL,
+                          &host, NULL, &path, NULL, NULL)) {
+                if (!(streq(scheme, "file") && hostname_is_localhost(host))) {
+                    fprintf(stderr, "error: %s: not a local path\n", optarg);
+                    free(scheme);
+                    free(host);
+                    free(path);
+                    return ret;
+                }
+
+                // ownership moved to custom_cwd, freed at out:
+                custom_cwd = path;
+                path = NULL;
+            } else
+                custom_cwd = xstrdup(optarg);
+
+            free(scheme);
+            free(host);
+            free(path);
+
             struct stat st;
-            if (stat(optarg, &st) < 0 || !(st.st_mode & S_IFDIR)) {
+            if (stat(custom_cwd, &st) < 0 || !(st.st_mode & S_IFDIR)) {
                 fprintf(stderr, "error: %s: not a directory\n", optarg);
                 return ret;
             }
-            custom_cwd = optarg;
             break;
         }
 
@@ -570,6 +628,7 @@ main(int argc, char *const *argv)
     }
 
     shm_set_max_pool_size(conf.tweak.max_shm_pool_size);
+    shm_set_min_stride_alignment(conf.tweak.min_stride_alignment);
 
     if ((fdm = fdm_init()) == NULL)
         goto out;
@@ -608,6 +667,17 @@ main(int argc, char *const *argv)
         goto out;
     }
 
+    struct sigusr_context sigusr_context = {
+        .term = term,
+        .server = server,
+    };
+
+    if (!fdm_signal_add(fdm, SIGUSR1, &fdm_sigusr, &sigusr_context) ||
+        !fdm_signal_add(fdm, SIGUSR2, &fdm_sigusr, &sigusr_context))
+    {
+        goto out;
+    }
+
     struct sigaction sig_ign = {.sa_handler = SIG_IGN};
     sigemptyset(&sig_ign.sa_mask);
     if (sigaction(SIGHUP, &sig_ign, NULL) < 0 ||
@@ -635,6 +705,7 @@ main(int argc, char *const *argv)
 
 out:
     free(_cwd);
+    free(custom_cwd);
     server_destroy(server);
     term_destroy(term);
 
@@ -643,6 +714,8 @@ out:
     wayl_destroy(wayl);
     key_binding_manager_destroy(key_binding_manager);
     reaper_destroy(reaper);
+    fdm_signal_del(fdm, SIGUSR1);
+    fdm_signal_del(fdm, SIGUSR2);
     fdm_signal_del(fdm, SIGTERM);
     fdm_signal_del(fdm, SIGINT);
     fdm_destroy(fdm);

@@ -105,15 +105,6 @@ struct uri_range_data {
     char *uri;
 };
 
-enum underline_style {
-    UNDERLINE_NONE,
-    UNDERLINE_SINGLE,  /* Legacy underline */
-    UNDERLINE_DOUBLE,
-    UNDERLINE_CURLY,
-    UNDERLINE_DOTTED,
-    UNDERLINE_DASHED,
-};
-
 struct underline_range_data {
     enum underline_style style;
     enum color_source color_src;
@@ -242,6 +233,7 @@ struct grid {
      */
     struct cursor cursor;
     struct cursor saved_cursor;
+    struct attributes saved_attrs;
 
     struct row **rows;
     struct row *cur_row;
@@ -273,6 +265,7 @@ struct vt {
     char32_t last_printed;
 #if defined(FOOT_GRAPHEME_CLUSTERING)
     utf8proc_int32_t grapheme_state;
+    bool codepoint_merging_ok;
 #endif
     char32_t utf8;
     struct {
@@ -285,7 +278,6 @@ struct vt {
     uint32_t private; /* LSB=priv0, MSB=priv3 */
 
     struct attributes attrs;
-    struct attributes saved_attrs;
 
     struct {
         uint8_t *data;
@@ -412,7 +404,7 @@ struct colors {
     uint32_t cursor_bg;  /* cursor color */
     uint32_t selection_fg;
     uint32_t selection_bg;
-    bool use_custom_selection;
+    enum which_color_theme active_theme;
 };
 
 struct terminal {
@@ -455,6 +447,7 @@ struct terminal {
     bool reverse_wrap;
     bool bracketed_paste;
     bool focus_events;
+    bool visibility_reports;
     bool alt_scrolling;
     bool modify_other_keys_2;  /* True when modifyOtherKeys=2 (i.e. "CSI >4;2m") */
     enum cursor_origin origin;
@@ -525,6 +518,7 @@ struct terminal {
 
     bool num_lock_modifier;
     bool bell_action_enabled;
+    bool report_theme_changes;
 
     /* Saved DECSET modes - we save the SET state */
     struct {
@@ -538,6 +532,7 @@ struct terminal {
         bool cursor_blink:1;
         bool bracketed_paste:1;
         bool focus_events:1;
+        bool visibility_reports:1;
         bool alt_scrolling:1;
         //bool mouse_x10:1;
         bool mouse_click:1;
@@ -555,6 +550,7 @@ struct terminal {
         bool ime:1;
         bool app_sync_updates:1;
         bool grapheme_shaping:1;
+        bool report_theme_changes:1;
 
         bool size_notifications:1;
 
@@ -712,6 +708,14 @@ struct terminal {
             tll(int) queue;
             thrd_t *threads;
             struct buffer *buf;
+
+            struct {
+                mtx_t lock;
+                cnd_t cond;
+                struct buffer *buf;
+                struct timespec start;
+                struct timespec stop;
+            } preapplied_damage;
         } workers;
 
         /* Last rendered cursor position */
@@ -722,6 +726,8 @@ struct terminal {
         } last_cursor;
 
         struct buffer *last_buf;     /* Buffer we rendered to last time */
+        size_t frames_since_last_immediate_release;
+        bool preapply_last_frame_damage;
 
         enum overlay_style last_overlay_style;
         struct buffer *last_overlay_buf;
@@ -797,13 +803,14 @@ struct terminal {
 
     struct kitty_graphics *kitty_graphics;  /* kitty-graphics.c; NULL until used */
 
-    /* TODO: wrap in a struct */
-    url_list_t urls;
-    char32_t url_keys[5];
-    bool urls_show_uri_on_jump_label;
-    struct grid *url_grid_snapshot;
-    bool ime_reenable_after_url_mode;
-    const struct config_spawn_template *url_launch;
+    struct {
+        url_list_t list;
+        char32_t keys[5];
+        bool show_uri_on_jump_label;
+        struct grid *grid_snapshot;
+        bool ime_reenable_after_url_mode;
+        const struct config_spawn_template *launch;
+    } url;
 
 #if defined(FOOT_IME_ENABLED) && FOOT_IME_ENABLED
     bool ime_enabled;
@@ -933,6 +940,7 @@ void term_restore_cursor(struct terminal *term, const struct cursor *cursor);
 
 void term_visual_focus_in(struct terminal *term);
 void term_visual_focus_out(struct terminal *term);
+void term_send_visibility_report(struct terminal *term);
 void term_kbd_focus_in(struct terminal *term);
 void term_kbd_focus_out(struct terminal *term);
 void term_mouse_down(
@@ -992,9 +1000,15 @@ void term_enable_size_notifications(struct terminal *term);
 void term_disable_size_notifications(struct terminal *term);
 void term_send_size_notification(struct terminal *term);
 
+void term_theme_switch_to_dark(struct terminal *term);
+void term_theme_switch_to_light(struct terminal *term);
+void term_theme_toggle(struct terminal *term);
+const struct color_theme *term_theme_get(const struct terminal *term);
+
 static inline void term_reset_grapheme_state(struct terminal *term)
 {
 #if defined(FOOT_GRAPHEME_CLUSTERING)
     term->vt.grapheme_state = 0;
+    term->vt.codepoint_merging_ok = false;
 #endif
 }

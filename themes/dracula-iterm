@@ -1,10 +1,8 @@
 # -*- conf -*-
 # Dracula iTerm2 variant
 
-[cursor]
-color=ffffff bbbbbb
-
-[colors]
+[colors-dark]
+cursor=ffffff bbbbbb
 foreground=f8f8f2
 background=1e1f29
 regular0=000000  # black

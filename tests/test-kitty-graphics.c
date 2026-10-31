@@ -33,6 +33,7 @@
 #include "../render.h"
 #include "../sixel.h"
 #include "../terminal.h"
+#include "../wayland.h"
 
 /* --- stubs for what kitty-graphics.c uses of the terminal --- */
 
@@ -42,7 +43,7 @@ static int placed, placed_width, placed_height;
 static int fdm_adds, fdm_dels;
 
 bool
-render_do_linear_blending(const struct terminal *term)
+wayl_do_linear_blending(const struct wayland *wayl, const struct config *conf)
 {
     return false;
 }

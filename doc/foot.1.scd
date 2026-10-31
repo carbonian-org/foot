@@ -27,6 +27,9 @@ the foot command line
 *-c*,*--config*=_PATH_
 	Path to configuration file, see *foot.ini*(5) for details.
 
+	The configuration file is automatically passed to new terminals
+	spawned via *spawn-terminal* (see *foot.ini*(5)).
+
 *-C*,*--check-config*
 	Verify configuration and then exit with 0 if ok, otherwise exit
 	with 230 (see *EXIT STATUS*).
@@ -66,6 +69,14 @@ the foot command line
 *-a*,*--app-id*=_ID_
 	Value to set the *app-id* property on the Wayland window
 	to. Default: _foot_ (normal mode), or _footclient_ (server mode).
+
+*--class*=_ID_
+	Alias for *--app-id*.
+
+*toplevel-tag*=_TAG_
+	Value to set the *toplevel-tag* property on the Wayland window
+	to. The compositor can use this value for session management,
+	window rules etc. Default: _not set_
 
 *-m*,*--maximized*
 	Start in maximized mode. If both *--maximized* and *--fullscreen*
@@ -251,9 +262,6 @@ These keyboard shortcuts affect the search selection:
 
 *ctrl*+*shift*+*left*
 	Extend current selection to the left to the last word boundary.
-
-*ctrl*+*shift*+*w*
-	Extend the current selection to the right to the last whitespace.
 
 *shift*+*down*
 	Extend current selection down one line
@@ -688,6 +696,21 @@ variables may be defined in *foot.ini*(5).
 
 In addition to the variables listed above, custom environment
 variables to unset may be defined in *foot.ini*(5).
+
+# Signals
+
+The following signals have special meaning in foot:
+
+- SIGUSR1: switch to the dark color theme (*[colors-dark]*).
+- SIGUSR2: switch to the light color theme (*[colors-light]*).
+
+Note: you can send SIGUSR1/SIGUSR2 to a *foot --server* process too,
+in which case all client instances will switch theme. Furthermore, all
+future client instances will also use the selected theme.
+
+You can also send SIGUSR1/SIGUSR2 to a footclient instance, see
+*footclient*(1) for details.
+
 
 # BUGS
 

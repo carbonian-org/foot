@@ -24,12 +24,12 @@ commented out will usually be installed to */etc/xdg/foot/foot.ini*.
 
 Options are set using KEY=VALUE pairs:
 
-	*\[colors\]*++
+	*\[colors-dark\]*++
 *background=000000*++
 *foreground=ffffff*
 
 Empty values (*KEY=*) are not supported. String options do allow the
-empty string to be set, but it must be quoted: *KEY=""*)
+empty string to be set, but it must be quoted: *KEY=""*
 
 # SECTION: main
 
@@ -96,7 +96,7 @@ empty string to be set, but it must be quoted: *KEY=""*)
 
 *font-size-adjustment*
 	Amount, in _points_, _pixels_ or _percent_, to increment/decrement
-	the font size when zooming in our out.
+	the font size when zooming in or out.
 	
 	Examples:
 	```
@@ -129,7 +129,7 @@ empty string to be set, but it must be quoted: *KEY=""*)
 	e.g. *line-height=12px*.
 	
 	*Warning*: when changing the font size at runtime (i.e. zooming in
-	our out), foot will change the line height by the same
+	or out), foot will change the line height by the same
 	percentage. However, due to rounding, it is possible the line
 	height will be "too small" for some font sizes, causing
 	e.g. underscores to "disappear".
@@ -161,7 +161,7 @@ empty string to be set, but it must be quoted: *KEY=""*)
 
 *underline-offset*
 	Use a custom offset for underlines. The offset is, by default, in
-	_points_ and relative the font's baseline. A positive value
+	_points_ and relative to the font's baseline. A positive value
 	positions the underline under the baseline, while a negative value
 	positions it above the baseline.
 	
@@ -207,11 +207,6 @@ empty string to be set, but it must be quoted: *KEY=""*)
 	Compared to the default (disabled), bright glyphs on a dark
 	background will appear thicker, and dark glyphs on a light
 	background will appear thinner.
-
-	Also be aware that many fonts have been developed on systems that
-	do not do gamma-correct blending, and may therefore look thicker
-	than intended when rendered with gamma-correct blending, since the
-	font designer set the font weight based on incorrect rendering.
 	
 	FreeType can limit the effect of the latter, with a technique
 	called stem darkening. It is only available for CFF fonts
@@ -220,16 +215,32 @@ empty string to be set, but it must be quoted: *KEY=""*)
 	*FREETYPE_PROPERTIES="cff:no-stem-darkening=0"* before starting
 	foot.
 	
-	You may also want to enable 10-bit image buffers when
-	gamma-correct blending is enabled. Though probably only if you do
-	not use a transparent background (with 10-bit buffers, you only
-	get 2 bits alpha). See *tweak.surface-bit-depth*.
+	Also be aware that many fonts have been developed on systems that
+	do not do gamma-correct blending, and may therefore look thicker
+	than intended when rendered with gamma-correct blending, since the
+	font designer set the font weight based on incorrect rendering.
 	
-	Default: enabled when compositor support is available
+	In order to represent colors faithfully, higher precision image
+	buffers are required. By default, foot will use either 16-bit, or
+	10-bit color channels, depending on availability, when
+	gamma-correct blending is enabled. However, the high precision
+	buffers are slow; if you want to use gamma-correct blending, but
+	prefer speed (throughput and input latency) over accurate colors,
+	you can force 8-bit color channels by setting
+	*tweak.surface-bit-depth=8-bit*.
+	
+	Default: _no_.
+
+*uppercase-regex-insert*
+	Boolean. When enabled, inputting an uppercase hint character in
+	*show-urls-copy* or *regex-copy* mode will insert the selected
+	text into the prompt in addition to copying it to the clipboard.
+
+	Default: _yes_
 
 *box-drawings-uses-font-glyphs*
 	Boolean. When disabled, foot generates box/line drawing characters
-	itself. The are several advantages to doing this instead of using
+	itself. There are several advantages to doing this instead of using
 	font glyphs:
 	
 		- No antialiasing effects where e.g. line endpoints appear
@@ -249,6 +260,7 @@ empty string to be set, but it must be quoted: *KEY=""*)
 	
 		- U+02500 - U+0259F
 		- U+02800 - U+028FF
+		- U+1CD00 - U+1CDE5
 		- U+1Fb00 - U+1FB9B
 	
 	Default: _no_.
@@ -269,7 +281,7 @@ empty string to be set, but it must be quoted: *KEY=""*)
 	scaling factor *does* double the font size.
 	
 	Note that this option typically does not work with bitmap fonts,
-	which only contains a pre-defined set of sizes, and cannot be
+	which only contain a pre-defined set of sizes, and cannot be
 	dynamically scaled. Whichever size (of the available ones) that
 	best matches the DPI or scaling factor, will be used.
 	
@@ -284,18 +296,40 @@ empty string to be set, but it must be quoted: *KEY=""*)
 
 *pad*
 	Padding between border and glyphs, in pixels (subject to output
-	scaling), in the form _XxY_.
+	scaling), in the form
 	
-	This will add _at least_ X pixels on both the left and right
-	sides, and Y pixels on the top and bottom sides. The grid content
-	will be anchored in the top left corner. I.e. if the window
-	manager forces an odd window size on foot, the additional pixels
-	will be added to the right and bottom sides.
+	```
+	_XxY_ [center | center-when-fullscreen | center-when-maximized-and-fullscreen]
+	```
+	or
+	```
+	RIGHTxTOPxLEFTxBOTTOM [center | center-when-fullscreen | center-when-maximized-and-fullscreen]
+	```
 	
-	To instead center the grid content, append *center* (e.g. *pad=5x5
-	center*).
+	- `_XxY_` adds _at least_:
+	  - X pixels on the left and right sides.
+	  - Y pixels on the top and bottom sides.
 	
-	Default: _0x0_.
+	- `LEFTxTOPxRIGHTxBOTTOM` adds **at least**:
+	  - LEFT pixels to the left
+	  - TOP pixels to the top
+	  - RIGHT pixels to the right
+	  - BOTTOM pixels to the bottom
+	
+	When no centering is specified, the grid content is anchored to
+	the top left corner. I.e. if the window manager forces an odd
+	window size on foot, the additional pixels will be added to the
+	right and bottom sides.
+	
+	If *center* is specified, the grid content is instead
+	centered. This may cause "jumpiness" when resizing the window.
+	
+	With *center-when-fullscreen* and
+	*center-when-maximized-and-fullscreen*, the grid is anchored to
+	the top left corner, unless the window is maximized, or
+	fullscreened.
+	
+	Default: _0x0_ center-when-maximized-and-fullscreen.
 
 *resize-delay-ms*
 
@@ -314,7 +348,7 @@ empty string to be set, but it must be quoted: *KEY=""*)
 	
 	Emphasis is on _while_ here; as soon as the interactive resize
 	ends (i.e. when you let go of the window border), the final
-	dimensions is sent to the client, without any delays.
+	dimensions are sent to the client, without any delays.
 	
 	Setting it to 0 disables the delay completely.
 	
@@ -329,7 +363,7 @@ empty string to be set, but it must be quoted: *KEY=""*)
 	as necessary to accommodate window sizes that are not multiples of
 	the cell size.
 
-	This option only applies to floating windows. Sizes of maxmized, tiled
+	This option only applies to floating windows. Sizes of maximized, tiled
 	or fullscreen windows will not be constrained to multiples of the cell
 	size.
 
@@ -347,6 +381,19 @@ empty string to be set, but it must be quoted: *KEY=""*)
 
 	Default: _yes_
 
+*initial-color-theme*
+	Selects which color theme to use, *dark*, or *light*.
+	
+	*dark* uses the colors defined in the *colors-dark* section, while
+	*light* uses the colors from the *colors-light* section.
+	
+	Use the *color-theme-switch-dark*, *color-theme-switch-light* and
+	*color-theme-toggle* key bindings to switch between the two themes
+	at runtime, or send SIGUSR1/SIGUSR2 to the foot process (see
+	*foot*(1) for details).
+	
+	Default: _dark_
+
 *initial-window-size-pixels*
 	Initial window width and height in _pixels_ (subject to output
 	scaling), in the form _WIDTHxHEIGHT_. The height _includes_ the
@@ -363,7 +410,7 @@ empty string to be set, but it must be quoted: *KEY=""*)
 *initial-window-size-chars*
 	Initial window width and height in _characters_, in the form
 	_WIDTHxHEIGHT_. Mutually exclusive to
-	*initial-window-size-pixels*.'
+	*initial-window-size-pixels*.
 	
 	Note that if you have a multi-monitor setup, with different
 	scaling factors, there is a possibility the window size will not
@@ -393,10 +440,15 @@ empty string to be set, but it must be quoted: *KEY=""*)
 	apply window management rules. Default: _foot_ (normal mode), or
 	_footclient_ (server mode).
 
+*toplevel-tag*
+	Value to set the *toplevel-tag* property on the Wayland window
+	to. The compositor can use this value for session management,
+	window rules etc. Default: _not set_
+
 *bold-text-in-bright*
 	Semi-boolean. When enabled, bold text is rendered in a brighter
 	color (in addition to using a bold font). The color is brightened
-	by increasing its luminance.
+	by blending it with white.
 	
 	If set to *palette-based*, rather than a simple *yes|true*, colors
 	matching one of the 8 regular palette colors will be brightened
@@ -419,6 +471,10 @@ empty string to be set, but it must be quoted: *KEY=""*)
 	multithreading. Default: the number of available logical CPUs
 	(including SMT). Note that this is not always the best value. In
 	some cases, the number of physical _cores_ is better.
+	
+	In case you have a ridiculous amount of cores and/or threads,
+	consider limiting the number of *workers*, since foot cannot
+	parallelize more than the number of visible rows.
 
 *utmp-helper*
 	Path to utmp logging helper binary.
@@ -543,7 +599,7 @@ Note: do not set *TERM* here; use the *term* option in the main
 		option, or preferably, by setting the *image-path* hint (with
 		e.g. notify-send's *--hint* option).
 		
-		_${category}_ is replaced by the notification's catogory. Can
+		_${category}_ is replaced by the notification's category. Can
 		be used together with e.g. notify-send's *--category* option.
 		
 		_${urgency}_ is replaced with the notifications urgency;
@@ -655,7 +711,7 @@ xdgtoken=95ebdfe56e4f47ddb5bba9d7dc3a2c35
 			Foot recognizes this as:
 			- notification has the daemon assigned ID 17
 			- the user triggered the default action
-			- the notification send an XDG activation token
+			- the notification sent an XDG activation token
 		
 		Example #2:
 			17++
@@ -671,22 +727,38 @@ xdgtoken=95ebdfe56e4f47ddb5bba9d7dc3a2c35
 		
 			Foot recognizes this as:
 			- notification has the daemon assigned ID 17
-			- the user triggered the first custom action, "1
+			- the user triggered the first custom action, "1"
 	
 	Default: _notify-send++
-			--wait++
-			--app-name    ${app-id}++
-			--icon        ${app-id}++
-			--category    ${category}++
-			--urgency     ${urgency}++
-			--expire-time ${expire-time}++
-			--hint        STRING:image-path:${icon}++
-			--hint        BOOLEAN:suppress-sound:${muted}++
-			--hint        STRING:sound-name:${sound-name}++
-			--replace-id  ${replace-id}++
-			${action-argument}++
-			--print-id++
-			-- ${title} ${body}_.
+		--wait++
+		--app-name    ${app-id}++
+		--icon        ${app-id}++
+		--category    ${category}++
+		--urgency     ${urgency}++
+		--expire-time ${expire-time}++
+		--hint        STRING:image-path:${icon}++
+		--hint        BOOLEAN:suppress-sound:${muted}++
+		--hint        STRING:sound-name:${sound-name}++
+		--replace-id  ${replace-id}++
+		${action-argument}++
+		--print-id++
+		-- ${title} ${body}_.
+	
+	Alternative: **fyi** example configuration: _fyi++
+		--wait++
+		--app-name    ${app-id}++
+		--icon        ${app-id}++
+		--category    ${category}++
+		--urgency     ${urgency}++
+		--expire-time ${expire-time}++
+		--hint        string:image-path:${icon}++
+		--hint        boolean:suppress-sound:${muted}++
+		--hint        string:sound-name:${sound-name}++
+		--replaces    ${replace-id}++
+		${action-argument}++
+		--print-token++
+		-- ${title} ${body}_.
+
 
 *command-action-argument*
 	String to use with *command* to enable passing action/button names
@@ -715,7 +787,7 @@ xdgtoken=95ebdfe56e4f47ddb5bba9d7dc3a2c35
 	least one), *command-action-argument* will be expanded with the
 	action's name and label.
 
-	Then, _${action-argument}_ is expanded *command* to the full list
+	Then, _${action-argument}_ is expanded in *command* to the full list
 	of actions.
 	
 	If *command-action-argument* is set to the empty string, no
@@ -811,6 +883,14 @@ section.
 	
 	Default: _url-mode_
 
+*style*
+	The underline style to use when rendering URL underlines. This
+	applies to both OSC-8 underlines when *osc8-underline=always*, and
+	all detected URLs in URL mode. One of *none*, *single*, *double*,
+	*curly*, *dotted* or *dashed*.
+	
+	Default: _dotted_
+
 *label-letters*
 	String of characters to use when generating key sequences for URL
 	jump labels.
@@ -828,7 +908,7 @@ section.
 	whole regex match to be used as an URL, surround all of it with
 	parenthesis: *(regex-pattern)*.
 	
-	Default: _(([a-z][[:alnum:]-]+:(/{1,3}|[a-z0-9%])|www[:digit:]{0,3}[.])([^[:space:](){}<>]+|\(([^[:space:](){}<>]+|(\([^[:space:](){}<>]+\)))\*\)|\[([^]\[[:space:](){}<>]+|(\[[^]\[[:space:](){}<>]+\]))\*\])+(\(([^[:space:](){}<>]+|(\([^[:space:](){}<>]+\)))\*\)|\[([^]\[[:space:](){}<>]+|(\[[^]\[[:space:](){}<>]+\]))\*\]|[^]\[[:space:]`!(){};:'".,<>?«»“”‘’]))_
+	Default: _(((https?://|mailto:|ftp://|file:|ssh:|ssh://|git://|tel:|magnet:|ipfs://|ipns://|gemini://|gopher://|news:)|www\.)([0-9a-zA-Z:/?#@!$&\*+,;=.~\_%^'\-]+|\([]\["0-9a-zA-Z:/?#@!$&'\*+,;=.~\_%^\-]+\)|\[[\(\)"0-9a-zA-Z:/?#@!$&'\*+,;=.~\_%^\-]+\]|"[]\[\(\)0-9a-zA-Z:/?#@!$&'\*+,;=.~\_%^\-]+"|'[]\[\(\)0-9a-zA-Z:/?#@!$&\*+,;=.~\_%^\-]+')+([0-9a-zA-Z/#@$&\*+=~\_%^\-]|\([]\["0-9a-zA-Z:/?#@!$&'\*+,;=.~\_%^\-]+\)|\[[\(\)"0-9a-zA-Z:/?#@!$&'\*+,;=.~\_%^\-]+\]|"[]\[\(\)0-9a-zA-Z:/?#@!$&'\*+,;=.~\_%^\-]+"|'[]\[\(\)0-9a-zA-Z:/?#@!$&\*+,;=.~\_%^\-]+'))_
 
 # SECTION: regex
 
@@ -888,18 +968,9 @@ applications can change these at runtime.
 	by applications. Related option: *blink-rate*. Default: _no_.
 
 *blink-rate*
-	The rate at which the cursor blink, when cursor blinking has been
+	The rate at which the cursor blinks, when cursor blinking has been
 	enabled. Expressed in milliseconds between each blink. Default:
 	_500_.
-
-*color*
-	Two space separated RRGGBB values (i.e. plain old 6-digit hex
-	values, without prefix) specifying the foreground (text) and
-	background (cursor) colors for the cursor.
-	
-	Example: *ff0000 00ff00* (green cursor, red text)
-	
-	Default: the regular foreground and background colors, reversed.
 
 *beam-thickness*
 	Thickness (width) of the beam styled cursor. The value is in
@@ -951,15 +1022,33 @@ applications can change these at runtime.
 
 	Default: _400_.
 
-# SECTION: colors
+# SECTION: colors-dark, colors-light
 
-This section controls the 16 ANSI colors, the default foreground and
-background colors, and the extended 256 color palette. Note that
+These two sections controls the 16 ANSI colors, the default foreground
+and background colors, and the extended 256 color palette. Note that
 applications can change these at runtime.
 
 The colors are in RRGGBB format (i.e. plain old 6-digit hex values,
 without prefix). That is, they do *not* have an alpha component. You
 can configure the background transparency with the _alpha_ option.
+
+*colors-dark* is intended to define a dark color theme, and
+*colors-light* is intended to define a light color theme. You can
+switch between them using the *color-theme-switch-dark*,
+*color-theme-switch-light* and *color-theme-toggle* key bindings, or
+by sending SIGUSR1/SIGUSR2 to the foot process.
+
+The default theme used is *colors-dark*, unless
+*initial-color-theme=light* has been set.
+
+*cursor*
+	Two space separated RRGGBB values (i.e. plain old 6-digit hex
+	values, without prefix) specifying the foreground (text) and
+	background (cursor) colors for the cursor.
+	
+	Example: *ff0000 00ff00* (green cursor, red text)
+	
+	Default: the regular foreground and background colors, reversed.
 
 *foreground*
 	Default foreground color. This is the color used when no ANSI
@@ -986,8 +1075,9 @@ can configure the background transparency with the _alpha_ option.
 	an entry in the color palette. Applications emit them by combining
 	a color value, and a "dim" attribute.
 	
-	By default, foot implements this by reducing the luminance of the
-	current color. This is a generic approach that applies to both
+	By default, foot implements this by blending the current color
+	with black or white, depending on what the *dim-blend-towards*
+	option is set to . This is a generic approach that applies to both
 	colors from the 256-color palette, as well as 24-bit RGB colors.
 	
 	You can change this behavior by setting the *dimN* options. When
@@ -999,7 +1089,7 @@ can configure the background transparency with the _alpha_ option.
 	the corresponding *regularN* color will be used.
 	
 	If the current color does not match any known color, it is dimmed
-	by reducing the luminance (i.e. the same behavior as if the *dimN*
+	by blending with black (i.e. the same behavior as if the *dimN*
 	options are unconfigured). 24-bit RGB colors will typically fall
 	into this category.
 	
@@ -1027,10 +1117,40 @@ can configure the background transparency with the _alpha_ option.
 	Background translucency. A value in the range 0.0-1.0, where 0.0
 	means completely transparent, and 1.0 is opaque. Default: _1.0_.
 
+*alpha-mode*
+	Specifies when *alpha* is applied. One of *default*, *matching* or
+	*all*.
+	
+	*default* applies *alpha* to cells with the default background
+	color, excluding cells with the same RGB value as the default
+	background color.
+	
+	*matching* is the same as *default*, but also applies *alpha* to
+	cells with the same RGB value as the default background color.
+	
+	*all* applies *alpha* to all cells, regardless of background color.
+	
+	Default: _default_
+
+*blur*
+	Boolean. When enabled, foot will blur the background (main window
+	only, not CSDs etc), when it is transparent. This feature requires
+	the compositor to implement the _ext-background-effect-v1_
+	protocol (and specifically, the _blur_ effect).
+	
+	Default: _no_
+
+*dim-blend-towards*
+	Which color to blend towards when "auto" dimming a color (see
+	*dim0*..*dim7* above). One of *black* or *white*. Blending towards
+	black makes the text darker, while blending towards white makes it
+	whiter (but still dimmer than normal text).
+	
+	Default: _black_ (*colors-dark*), _white_ (*colors-light*)
+
 *selection-foreground*, *selection-background*
 	Foreground (text) and background color to use in selected
-	text. Note that *both* options must be set, or the default will be
-	used. Default: _inverse foreground/background_.
+	text. Default: _inverse foreground/background_.
 
 *jump-labels*
 	Two color values specifying the foreground (text) and background
@@ -1110,7 +1230,7 @@ Examples:
 
 *hide-when-maximized*
 	Boolean. When enabled, the CSD titlebar is hidden when the window
-	is maximized. The completely disable the titlebar, set *size* to 0
+	is maximized. To completely disable the titlebar, set *size* to 0
 	instead. Default: _no_.
 
 *double-click-to-maximize*
@@ -1132,8 +1252,8 @@ Examples:
 	minimize/maximize/close buttons. Default: _26_.
 
 *button-color*
-	Foreground color on the minimize/maximize/close buttons. Default:
-	use the default _background_ color.
+	Foreground color on the minimize/maximize/close buttons and the
+	titlebar text. Default: use the default _background_ color.
 
 *button-minimize-color*
 	Minimize button's background color. Default: use the default
@@ -1160,7 +1280,8 @@ Note that if *Shift* is one of the modifiers, the _key_ *must not* be
 in upper case. For example, *Control+Shift+V* will never trigger, but
 *Control+Shift+v* will.
 
-Note that *Alt* is usually called *Mod1*.
+The default key bindings all use "real" modifiers (*Mod1*, *Mod4*
+etc), but "virtual" modifiers (*Alt*, *Super* etc) are allowed.
 
 *xkbcli interactive-wayland* can be useful for finding keysym names.
 
@@ -1170,17 +1291,18 @@ different approaches.
 As an example, let's say you press ctrl+shift+c (assume plain us ASCII
 layout). XKB will tell foot *Control+C* was pressed. Note the lack of
 the shift modifier, and the upper case 'C'. Internally, this is called
-the "translated" form, and is what foot tries to match first.
+the "translated" form.
 
-If no "translated" key bindings can be found, foot proceeds to
-checking the "untranslated" variant. Using the same example as above,
-this will match *Control+Shift+c* (shift modifier present, lower case
-'c').
+The "untranslated" form (*Control+Shift+c*) is derived from the
+translated form, and is what foot tries to match first.
+
+If no "untranslated" key bindings can be found, foot proceeds to
+checking the "translated" variant.
 
 This means you can use either form in your foot configuration, and
-that *Control+C* (and similar) has higher priority than
-*Control+Shift+c*. Also note that while foot normally detects when the
-same combination is assigned to multiple actions, it will not detect
+that *Control+Shift+c* (and similar) has higher priority than
+*Control+C*. Also note that while foot normally detects when the same
+combination is assigned to multiple actions, it will not detect
 *Control+C* vs. *Control+Shift+c* collisions. Call it a known bug...
 
 Finally, foot tries to match the raw key code. Here, the primary
@@ -1304,7 +1426,8 @@ e.g. *search-start=none*.
 *show-urls-copy*
 	Enter URL mode, where all currently visible URLs are tagged with a
 	jump label with a key sequence that will place the URL in the
-	clipboard. Default: _none_.
+	clipboard. If the hint is completed with an uppercase character,
+	the match will also be pasted. Default: _none_.
 
 *regex-launch*
 	Enter regex mode. This works exactly the same as URL mode; all
@@ -1327,15 +1450,17 @@ e.g. *search-start=none*.
 	Default: _none_.
 
 *regex-copy*
-	Same as *regex-copy*, but the match is placed in the clipboard,
-	instead of "launched", upon activation. Default: _none_.
+	Same as *regex-launch*, but the match is placed in the clipboard,
+	instead of "launched", upon activation. If the hint is completed
+	with an uppercase character, the match will also be pasted.
+	Default: _none_.
 
 *prompt-prev*
 	Jump to the previous, currently not visible, prompt (requires
 	shell integration, see *foot*(1)). Default: _Control+Shift+z_.
 
 *prompt-next*
-	Jump the next prompt (requires shell integration, see
+	Jump to the next prompt (requires shell integration, see
 	*foot*(1)). Default: _Control+Shift+x_.
 
 *unicode-input*
@@ -1363,6 +1488,25 @@ e.g. *search-start=none*.
 	etc is by using an IME.
 	
 	Default: _Control+Shift+u_.
+
+*color-theme-switch-dark*, *color-theme-switch-light*, *color-theme-toggle*
+	Switch between the dark color theme (defined in the *colors-dark*
+	section), and the light color theme (defined in the *colors-light*
+	section).
+	
+	*color-theme-switch-dark* applies the dark color theme regardless
+	of which color theme is currently active.
+	
+	*color-theme-switch-light* applies the light color theme
+	regardless of which color theme is currently active.
+	
+	*color-theme-toggle* toggles between the primary and alternative
+	color themes.
+	
+	Note: you can also send SIGUSR1/SIGUSR2 to the foot process to
+	change the theme (see *foot*(1) for details.)
+	
+	Default: _none_
 
 *quit*
 	Quit foot. Default: _none_.
@@ -1594,7 +1738,7 @@ _action=none_; e.g. *primary-paste=none*.
 	of modifiers, e.g. _mod1+mod2+mod3_, as well as _none_) are used
 	to enable selecting text with the mouse irrespective of whether a
 	client application currently has the mouse grabbed.
-	These modifiers cannot be used as modifiers in mouse bindings.
+	Any combination of these modifiers cannot be used in mouse bindings.
 	Because the order of bindings is significant, it is best to set
 	this prior to any other mouse bindings that might use modifiers in
 	the default set.
@@ -1716,7 +1860,7 @@ any of these options.
 *scaling-filter*
 	Overrides the default scaling filter used when down-scaling bitmap
 	fonts (e.g. emoji fonts). Possible values are *none*, *nearest*,
-	*bilinear*, *impulse*, *box*, *linear*, *cubic* *gaussian*,
+	*bilinear*, *impulse*, *box*, *linear*, *cubic*, *gaussian*,
 	*lanczos2*, *lanczos3* or *lanczos3-stretched*.
 	
 	Default: _lanczos3_.
@@ -1785,8 +1929,8 @@ any of these options.
 	must be patched to use it.
 	
 	Until this has happened, foot offers an interim workaround; an
-	attempt to mitigate the screen flicker *without* affecting neither
-	performance nor latency.
+	attempt to mitigate the screen flicker *without* affecting either
+	performance or latency.
 	
 	It is based on the fact that the screen is updated at a fixed
 	interval (typically 60Hz). For us, this means it does not matter
@@ -1936,9 +2080,38 @@ any of these options.
 	
 	Default: _512_. Maximum allowed: _2048_ (2GB).
 
+*min-stride-alignment*
+	This option controls the minimum stride alignment, in bytes, when
+	allocating SHM buffers.
+	
+	In some circumstances, a compositor can import foot's SHM buffers
+	directly to the GPU, without copying the buffer to GPU memory
+	(typically on integrated graphics). Different drivers have
+	different requirements for this, and one of those requirements is
+	typically the stride alignment. At the time of writing, AMD GPUs
+	require 256-byte alignment.
+	
+	Note that doing a direct import typically disables immediate
+	buffer release (if the compositor supports that), which means foot
+	has to double buffer. This adds a performance penalty in foot, but
+	the overall system performance should still be better.
+	
+	If you are not using integrated graphics, or if the compositor
+	does not support GPU direct imports, this option has close to zero
+	impact. You can save a small amount of memory by setting this to
+	0.
+	
+	Ultimately, it is up to the compositor to decide whether to do
+	immediate buffer releases, or try to optimize GPU imports.
+	
+	Default: _256_
+
 *sixel*
 	Boolean. When enabled, foot will process sixel images. Default:
 	_yes_
+
+*dim-amount*
+	Amount by which dimmed text is darkened. Default: _1.5_.
 
 *kitty-graphics*
 	Boolean. When enabled, foot draws pictures sent with the kitty
@@ -1976,6 +2149,11 @@ any of these options.
 	sixel images are. Default: _512_ on 64-bit builds, _64_ on 32-bit
 	builds (such as armhf, where a Raspberry Pi 2 has 1 GB).
 
+	Carbonian's fork also reads two settings upstream has removed, as
+	aliases and without a warning, while Carbonian's palette file moves
+	to the new format: a *[colors]* section is read as *[colors-dark]*,
+	and *[cursor]* *color* as *cursor* in *[colors-dark]*.
+
 *bold-text-in-bright-amount*
 	Amount by which bold fonts are brightened when
 	*bold-text-in-bright* is set to *yes* (the *palette-based* variant
@@ -1983,23 +2161,62 @@ any of these options.
 
 *surface-bit-depth*
 	Selects which RGB bit depth to use for image buffers. One of
-	*8-bit*, or *10-bit*.
+	*auto*, *8-bit*, *10-bit* or *16-bit*.
 	
-	The default, *8-bit*, uses 8 bits for all channels, alpha
-	included. When *gamma-correct-blending* is disabled, this is the
-	best option.
+	*auto* chooses bit depth depending on other settings, and
+	availability.
 	
-	When *gamma-correct-blending* is enabled, you may want to enable
-	10-bit surfaces, as that improves the color resolution. Be aware
-	however, that in this mode, the alpha channel is only 2 bits
-	instead of 8 bits. Thus, if you are using a transparent
-	background, you may want to use the default, *8-bit*, even if you
-	have gamma-correct blending enabled.
+	*8-bit*, uses 8 bits for each color channel, alpha included. This
+	is the default when *gamma-correct-blending=no*.
 	
-	You should also note that 10-bit surface is slower. This will
-	increase input latency and decrease rendering throughput.
+	*10-bit* uses 10 bits for each RGB channel, and 2 bits for the
+	alpha channel. Thus, it provides higher precision color channels,
+	but a lower precision alpha channel.
 	
-	Default: _8-bit_
+	*16-bit* 16 bits for each color channel, alpha included. If
+	available, this is the default when *gamma-correct-blending=yes*.
+	
+	Note that both *10-bit* and *16-bit* are much slower than *8-bit*;
+	if you want to use gamma-correct blending, and if you prefer speed
+	(throughput and input latency) over accurate colors, you can set
+	*surface-bit-depth=8-bit* explicitly.
+	
+	Default: _auto_
+
+*pre-apply-damage*
+	Boolean. When enabled, foot will attempt to "pre-apply" the damage
+	from the last frame when foot is forced to double-buffer
+	(i.e. when the compositor does not release SHM buffers
+	immediately). All text after this assumes the compositor is not
+	releasing buffers immediately.
+	
+	When this option is disabled, each time foot needs to render a
+	frame, it has to first copy over areas that changed in the last
+	frame (i.e. all changes between the last two frames). This is
+	basically a *memcpy*(3), which can be slow if the changed area is
+	large. It is also done on the main thread, which means foot cannot
+	do anything else at the same time; no other rendering, no VT
+	parsing. After the changes have been brought over to the new
+	frame, foot proceeds with rendering the cells that has changed
+	between the last frame and the new frame.
+	
+	When this option is enabled, the changes between the last two frames
+	are brought over to what will become the next frame before foot
+	starts rendering the next frame. As soon as the compositor
+	releases the previous buffer (typically right after foot has
+	pushed a new frame), foot kicks off a thread that copies over the
+	changes to the newly released buffer. Since this is done in a
+	thread, foot can continue processing input at the same
+	time. Later, when it is time to render a new frame, the changes
+	have already been transferred, and foot can immediately start with
+	the actual rendering.
+	
+	Thus, having this option enabled improves both performance
+	(copying the last two frames' changes is threaded), and improves
+	input latency (rendering the next frame no longer has to first bring
+	over the changes between the last two frames).
+	
+	Default: _yes_
 
 # SEE ALSO
 

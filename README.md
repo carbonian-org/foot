@@ -34,13 +34,15 @@ The fast, lightweight and minimalistic Wayland terminal emulator.
 1. [Supported OSCs](#supported-oscs)
 1. [Programmatically checking if running in foot](#programmatically-checking-if-running-in-foot)
 1. [XTGETTCAP](#xtgettcap)
-1. [Credits](#Credits)
+1. [No AI / LLM policy](#no-ai-llm-policy)
+1. [Contributing](#contributing)
 1. [Code of Conduct](#code-of-conduct)
 1. [Bugs](#bugs)
 1. [Contact](#contact)
    1. [IRC](#irc)
    1. [Mastodon](#mastodon)
 1. [Sponsoring/donations](#sponsoring-donations)
+1. [Credits](#Credits)
 1. [License](#license)
 
 
@@ -65,7 +67,7 @@ The fast, lightweight and minimalistic Wayland terminal emulator.
 * [Synchronized Updates](https://gitlab.freedesktop.org/terminal-wg/specifications/-/merge_requests/2) support
 * [Sixel image support](https://en.wikipedia.org/wiki/Sixel)
 
-  ![wow](doc/sixel-wow.png "Sixel screenshot")
+  ![tux-with-foot](doc/sixel-tux-foot.png "Sixel screenshot")
 
 
 # Installing
@@ -641,11 +643,23 @@ All replies are in `tigetstr()` format. That is, given the same
 capability name, foot's reply is identical to what `tigetstr()` would
 have returned.
 
+In addition to queries for terminfo entries, the `query-os-name` query
+will be answered with a response of the form `uname=$(uname -s)`,
+where `$(uname -s)` is the name of the OS foot was compiled for.
 
-# Credits
 
-* [Ordoviz](https://codeberg.org/Ordoviz), for designing and
-contributing foot's [logo](icons/hicolor/48x48/apps/foot.png).
+# No AI / LLM policy
+
+Use of generative AI/LLMs is strictly forbidden for **all**
+contributions to foot.
+
+This includes bug reports and comments on the issue and pull request
+trackers.
+
+
+# Contributing
+
+See [Contributing](CONTRIBUTING.md)
 
 
 # Code of Conduct
@@ -689,7 +703,16 @@ Every now and then I post foot related updates on
 
 # Sponsoring/donations
 
+* Liberapay: https://liberapay.com/dnkl
 * GitHub Sponsors: https://github.com/sponsors/dnkl
+
+[![Donate using Liberapay](https://liberapay.com/assets/widgets/donate.svg)](https://liberapay.com/dnkl/donate)
+
+
+# Credits
+
+* [Ordoviz](https://codeberg.org/Ordoviz), for designing and
+contributing foot's [logo](icons/hicolor/48x48/apps/foot.png).
 
 
 # License

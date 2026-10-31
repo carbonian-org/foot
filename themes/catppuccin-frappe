@@ -1,7 +1,7 @@
 # _*_ conf _*_
 # Catppuccin Frappe
 
-[colors]
+[colors-dark]
 foreground=c6d0f5
 background=303446
 
@@ -22,6 +22,11 @@ bright4=8caaee
 bright5=f4b8e4
 bright6=81c8be
 bright7=a5adce
+
+cursor=232634 f2d5cf
+
+16=ef9f76
+17=f2d5cf
 
 selection-foreground=c6d0f5
 selection-background=4f5369

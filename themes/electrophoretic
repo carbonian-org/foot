@@ -5,10 +5,11 @@
 # text and the white background.
 # author: Eugen Rahaian <eugen@rah.ro>
 
-[cursor]
-color=ffffff 515151
+[main]
+initial-color-theme=light
 
-[colors]
+[colors-light]
+cursor=ffffff 515151
 background= ffffff
 foreground= 000000
 

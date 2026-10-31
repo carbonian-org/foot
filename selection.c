@@ -19,6 +19,7 @@
 #include "char32.h"
 #include "commands.h"
 #include "config.h"
+#include "debug.h"
 #include "extract.h"
 #include "grid.h"
 #include "misc.h"
@@ -463,38 +464,32 @@ selection_find_word_boundary_right(const struct terminal *term, struct coord *po
     bool have_seen_word = initial_is_word;
 
     while (true) {
-        int next_col = pos->col + 1;
+        int next_col = pos->col;
         int next_row = pos->row;
 
         const struct row *row = term->grid->rows[next_row];
 
-        /* Linewrap */
-        if (next_col >= term->cols) {
-            if (row->linebreak) {
-                /* Hard linebreak, treat as space. I.e. break selection */
-                break;
-            }
-
-            next_col = 0;
-            next_row = (next_row + 1) & (grid->num_rows - 1);
-
-            if (grid_row_abs_to_sb(grid, term->rows, next_row) == 0) {
-                /* Scrollback wrap-around */
-                break;
-            }
-
-            row = grid->rows[next_row];
-        }
-
-        c = row->cells[next_col].wc;
-        while (c >= CELL_SPACER) {
+        do {
+            /* Linewrap */
             if (++next_col >= term->cols) {
-                next_col = 0;
-                if (++next_row >= term->rows)
+                if (row->linebreak) {
+                    /* Hard linebreak, treat as space. I.e. break selection */
                     return;
+                }
+
+                next_col = 0;
+                next_row = (next_row + 1) & (grid->num_rows - 1);
+
+                if (grid_row_abs_to_sb(grid, term->rows, next_row) == 0) {
+                    /* Scrollback wrap-around */
+                    return;
+                }
+
+                row = grid->rows[next_row];
             }
+
             c = row->cells[next_col].wc;
-        }
+        } while (c >= CELL_SPACER);
 
         if (c >= CELL_COMB_CHARS_LO && c <= CELL_COMB_CHARS_HI)
             c = composed_lookup(term->composed, c - CELL_COMB_CHARS_LO)->chars[0];
@@ -558,9 +553,15 @@ selection_find_quote_left(struct terminal *term, struct coord *pos,
         if (*quote_char == '\0' ? (wc == '"' || wc == '\'')
                                 : wc == *quote_char)
         {
-            pos->row = next_row;
-            pos->col = next_col + 1;
-            xassert(pos->col < term->cols);
+            xassert(next_col + 1 <= term->cols);
+            if (next_col + 1 == term->cols) {
+                xassert(next_row < pos->row);
+                pos->row = next_row + 1;
+                pos->col = 0;
+            } else {
+                pos->row = next_row;
+                pos->col = next_col + 1;
+            }
 
             *quote_char = wc;
             return true;
@@ -596,9 +597,17 @@ selection_find_quote_right(struct terminal *term, struct coord *pos, char32_t qu
 
         wc = row->cells[next_col].wc;
         if (wc == quote_char) {
-            pos->row = next_row;
-            pos->col = next_col - 1;
-            xassert(pos->col >= 0);
+            if (next_col == 0) {
+                /* Selection coordinates are view-relative, and it
+                   isn't possible to have a right-side quote with
+                   next-col == 0 AND next_row == 0 */
+                xassert(next_row > 0);
+                pos->row = next_row - 1;
+                pos->col = term->cols - 1;
+            } else {
+                pos->row = next_row;
+                pos->col = next_col - 1;
+            }
             return true;
         }
     }
@@ -786,10 +795,12 @@ pixman_region_for_coords_normal(const struct terminal *term,
 
     if (rel_start_row < rel_end_row) {
         /* First partial row (start ->)*/
-        pixman_region32_union_rect(
-            &region, &region,
-            start->col, rel_start_row,
-            term->cols - start->col, 1);
+        if (term->cols > start->col) {
+            pixman_region32_union_rect(
+                &region, &region,
+                start->col, rel_start_row,
+                term->cols - start->col, 1);
+        }
 
         /* Full rows between start and end */
         if (rel_start_row + 1 < rel_end_row) {
@@ -807,10 +818,12 @@ pixman_region_for_coords_normal(const struct terminal *term,
 
     } else if (rel_start_row > rel_end_row) {
         /* First partial row (end ->) */
-        pixman_region32_union_rect(
-            &region, &region,
-            end->col, rel_end_row,
-            term->cols - end->col, 1);
+        if (term->cols > end->col) {
+            pixman_region32_union_rect(
+                &region, &region,
+                end->col, rel_end_row,
+                term->cols - end->col, 1);
+        }
 
         /* Full rows between end and start */
         if (rel_end_row + 1 < rel_start_row) {
@@ -1138,7 +1151,7 @@ selection_update(struct terminal *term, int col, int row)
         struct coord *pivot_end = &term->selection.pivot.end;
 
         if (term->selection.kind == SELECTION_BLOCK) {
-            if (new_end.col > pivot_start->col)
+            if (new_end.col >= pivot_start->col)
                 new_direction = SELECTION_RIGHT;
             else
                 new_direction = SELECTION_LEFT;
@@ -1941,6 +1954,9 @@ static const struct zwp_primary_selection_source_v1_listener primary_selection_s
 bool
 text_to_clipboard(struct seat *seat, struct terminal *term, char *text, uint32_t serial)
 {
+    if (text == NULL || text[0] == '\0')
+        return false;
+
     xassert(serial != 0);
 
     struct wl_clipboard *clipboard = &seat->clipboard;
@@ -1999,6 +2015,7 @@ struct clipboard_receive {
     int timeout_fd;
     struct itimerspec timeout;
     bool bracketed;
+    bool no_strip;
     bool quote_paths;
 
     void (*decoder)(struct clipboard_receive *ctx, char *data, size_t size);
@@ -2087,7 +2104,16 @@ decode_one_uri(struct clipboard_receive *ctx, char *uri, size_t len)
         if (ctx->quote_paths)
             ctx->cb("'", 1, ctx->user);
 
-        ctx->cb(path, strlen(path), ctx->user);
+        char *path_remaining = path;
+        for (char *next_quote = strchr(path_remaining, '\'');
+             next_quote != NULL;
+             path_remaining = next_quote + 1,
+                 next_quote = strchr(path_remaining, '\''))
+        {
+            ctx->cb(path_remaining, next_quote - path_remaining, ctx->user);
+            ctx->cb("\\'", 2, ctx->user);
+        }
+        ctx->cb(path_remaining, strlen(path_remaining), ctx->user);
 
         if (ctx->quote_paths)
             ctx->cb("'", 1, ctx->user);
@@ -2146,6 +2172,8 @@ static bool
 fdm_receive(struct fdm *fdm, int fd, int events, void *data)
 {
     struct clipboard_receive *ctx = data;
+    const bool no_strip = ctx->no_strip;
+    const bool bracketed = ctx->bracketed;
 
     if ((events & EPOLLHUP) && !(events & EPOLLIN))
         goto done;
@@ -2197,13 +2225,14 @@ fdm_receive(struct fdm *fdm, int fd, int events, void *data)
                 break;
 
             case '\n':
-                if (!ctx->bracketed)
+                if (!no_strip && !bracketed) {
                     p[i] = '\r';
+                }
                 break;
 
             case '\r':
                 /* Convert \r\n -> \r */
-                if (!ctx->bracketed && i + 1 < left && p[i + 1] == '\n') {
+                if (!no_strip && !bracketed && i + 1 < left && p[i + 1] == '\n') {
                     i++;
                     skip_one();
                     goto again;
@@ -2216,8 +2245,11 @@ fdm_receive(struct fdm *fdm, int fd, int events, void *data)
             case '\x11': case '\x12': case '\x13': case '\x14': case '\x15':
             case '\x16': case '\x17': case '\x18': case '\x19': case '\x1a':
             case '\x1b': case '\x1c': case '\x1d': case '\x1e': case '\x1f':
-                skip_one();
-                goto again;
+                if (!no_strip) {
+                    skip_one();
+                    goto again;
+                }
+                break;
 
             /*
              * In addition to stripping non-formatting C0 controls,
@@ -2235,7 +2267,7 @@ fdm_receive(struct fdm *fdm, int fd, int events, void *data)
              * handled above.
              */
             case '\b': case '\x7f': case '\x00':
-                if (!ctx->bracketed) {
+                if (!no_strip && !bracketed) {
                     skip_one();
                     goto again;
                 }
@@ -2256,8 +2288,8 @@ done:
 }
 
 static void
-begin_receive_clipboard(struct terminal *term, int read_fd,
-                        enum data_offer_mime_type mime_type,
+begin_receive_clipboard(struct terminal *term, bool no_strip,
+                        int read_fd, enum data_offer_mime_type mime_type,
                         void (*cb)(char *data, size_t size, void *user),
                         void (*done)(void *user), void *user)
 {
@@ -2290,6 +2322,7 @@ begin_receive_clipboard(struct terminal *term, int read_fd,
         .timeout_fd = timeout_fd,
         .timeout = timeout,
         .bracketed = term->bracketed_paste,
+        .no_strip = no_strip,
         .quote_paths = term->grid == &term->normal,
         .decoder = (mime_type == DATA_OFFER_MIME_URI_LIST
                     ? &fdm_receive_decoder_uri
@@ -2319,6 +2352,7 @@ err:
 
 void
 text_from_clipboard(struct seat *seat, struct terminal *term,
+                    bool no_strip,
                     void (*cb)(char *data, size_t size, void *user),
                     void (*done)(void *user), void *user)
 {
@@ -2351,7 +2385,8 @@ text_from_clipboard(struct seat *seat, struct terminal *term,
     /* Don't keep our copy of the write-end open (or we'll never get EOF) */
     close(write_fd);
 
-    begin_receive_clipboard(term, read_fd, clipboard->mime_type, cb, done, user);
+    begin_receive_clipboard(
+        term, no_strip, read_fd, clipboard->mime_type, cb, done, user);
 }
 
 static void
@@ -2394,12 +2429,16 @@ selection_from_clipboard(struct seat *seat, struct terminal *term, uint32_t seri
     if (term->bracketed_paste)
         term_paste_data_to_slave(term, "\033[200~", 6);
 
-    text_from_clipboard(seat, term, &receive_offer, &receive_offer_done, term);
+    text_from_clipboard(
+        seat, term, false, &receive_offer, &receive_offer_done, term);
 }
 
 bool
 text_to_primary(struct seat *seat, struct terminal *term, char *text, uint32_t serial)
 {
+    if (text == NULL || text[0] == '\0')
+        return false;
+
     if (term->wl->primary_selection_device_manager == NULL)
         return false;
 
@@ -2463,7 +2502,7 @@ selection_to_primary(struct seat *seat, struct terminal *term, uint32_t serial)
 
 void
 text_from_primary(
-    struct seat *seat, struct terminal *term,
+    struct seat *seat, struct terminal *term, bool no_strip,
     void (*cb)(char *data, size_t size, void *user),
     void (*done)(void *user), void *user)
 {
@@ -2501,7 +2540,8 @@ text_from_primary(
     /* Don't keep our copy of the write-end open (or we'll never get EOF) */
     close(write_fd);
 
-    begin_receive_clipboard(term, read_fd, primary->mime_type, cb, done, user);
+    begin_receive_clipboard(
+        term, no_strip, read_fd, primary->mime_type, cb, done, user);
 }
 
 void
@@ -2523,7 +2563,8 @@ selection_from_primary(struct seat *seat, struct terminal *term)
     if (term->bracketed_paste)
         term_paste_data_to_slave(term, "\033[200~", 6);
 
-    text_from_primary(seat, term, &receive_offer, &receive_offer_done, term);
+    text_from_primary(
+        seat, term, false, &receive_offer, &receive_offer_done, term);
 }
 
 static void
@@ -2812,7 +2853,7 @@ drop(void *data, struct wl_data_device *wl_data_device)
         term_paste_data_to_slave(term, "\033[200~", 6);
 
     begin_receive_clipboard(
-        term, read_fd, clipboard->mime_type,
+        term, false, read_fd, clipboard->mime_type,
         &receive_dnd, &receive_dnd_done, ctx);
 
     /* data offer is now "owned" by the receive context */

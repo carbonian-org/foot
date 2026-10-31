@@ -40,6 +40,7 @@
 #include "url-mode.h"
 #include "util.h"
 #include "vt.h"
+#include "xkbcommon-vmod.h"
 #include "xmalloc.h"
 #include "xsnprintf.h"
 
@@ -119,10 +120,14 @@ execute_binding(struct seat *seat, struct terminal *term,
 
     case BIND_ACTION_SCROLLBACK_UP_MOUSE:
         if (term->grid == &term->alt) {
-            if (term->alt_scrolling)
+            if (term->alt_scrolling) {
                 alternate_scroll(seat, amount, BTN_BACK);
-        } else
-                cmd_scrollback_up(term, amount);
+                return true;
+            }
+        } else {
+            cmd_scrollback_up(term, amount);
+            return true;
+        }
         break;
 
     case BIND_ACTION_SCROLLBACK_DOWN_PAGE:
@@ -148,10 +153,14 @@ execute_binding(struct seat *seat, struct terminal *term,
 
     case BIND_ACTION_SCROLLBACK_DOWN_MOUSE:
         if (term->grid == &term->alt) {
-            if (term->alt_scrolling)
+            if (term->alt_scrolling) {
                 alternate_scroll(seat, amount, BTN_FORWARD);
-        } else
+                return true;
+            }
+        } else {
             cmd_scrollback_down(term, amount);
+            return true;
+        }
         break;
 
     case BIND_ACTION_SCROLLBACK_HOME:
@@ -349,8 +358,8 @@ execute_binding(struct seat *seat, struct terminal *term,
             action == BIND_ACTION_SHOW_URLS_LAUNCH ? URL_ACTION_LAUNCH :
             URL_ACTION_PERSISTENT;
 
-        urls_collect(term, url_action, &term->conf->url.preg, true, &term->urls);
-        urls_assign_key_combos(term->conf, &term->urls);
+        urls_collect(term, url_action, &term->conf->url.preg, true, &term->url.list);
+        urls_assign_key_combos(term->conf, &term->url.list);
         urls_render(term, &term->conf->url.launch);
         return true;
     }
@@ -471,8 +480,8 @@ execute_binding(struct seat *seat, struct terminal *term,
                     return true;
                 }
 
-                urls_collect(term, url_action, &regex->preg, false, &term->urls);
-                urls_assign_key_combos(term->conf, &term->urls);
+                urls_collect(term, url_action, &regex->preg, false, &term->url.list);
+                urls_assign_key_combos(term->conf, &term->url.list);
                 urls_render(term, &regex->launch);
                 return true;
             }
@@ -482,6 +491,18 @@ execute_binding(struct seat *seat, struct terminal *term,
             "no regex section named '%s' defined in the configuration",
             binding->aux->regex_name);
 
+        return true;
+
+    case BIND_ACTION_THEME_SWITCH_DARK:
+        term_theme_switch_to_dark(term);
+        return true;
+
+    case BIND_ACTION_THEME_SWITCH_LIGHT:
+        term_theme_switch_to_light(term);
+        return true;
+
+    case BIND_ACTION_THEME_TOGGLE:
+        term_theme_toggle(term);
         return true;
 
     case BIND_ACTION_SELECT_BEGIN:
@@ -520,7 +541,7 @@ execute_binding(struct seat *seat, struct terminal *term,
     case BIND_ACTION_SELECT_QUOTE:
         selection_start(
             term, seat->mouse.col, seat->mouse.row, SELECTION_QUOTE_WISE, false);
-        break;
+        return true;
 
     case BIND_ACTION_SELECT_ROW:
         selection_start(
@@ -563,23 +584,20 @@ keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard,
     /* Verify keymap is in a format we understand */
     switch ((enum wl_keyboard_keymap_format)format) {
     case WL_KEYBOARD_KEYMAP_FORMAT_NO_KEYMAP:
-        close(fd);
-        return;
+        goto err;
 
     case WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1:
         break;
 
     default:
         LOG_WARN("unrecognized keymap format: %u", format);
-        close(fd);
-        return;
+        goto err;
     }
 
     char *map_str = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
     if (map_str == MAP_FAILED) {
         LOG_ERRNO("failed to mmap keyboard keymap");
-        close(fd);
-        return;
+        goto err;
     }
 
     while (map_str[size - 1] == '\0')
@@ -591,6 +609,8 @@ keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard,
             XKB_KEYMAP_COMPILE_NO_FLAGS);
 
     }
+
+    munmap(map_str, size);
 
     if (seat->kbd.xkb_keymap != NULL) {
         seat->kbd.xkb_state = xkb_state_new(seat->kbd.xkb_keymap);
@@ -620,22 +640,74 @@ keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard,
         if (seat->kbd.mod_num != XKB_MOD_INVALID)
             seat->kbd.kitty_significant |= 1 << seat->kbd.mod_num;
 
+
+        /*
+         * Create a mask of all "virtual" modifiers. Some compositors
+         * add these *in addition* to the "real" modifiers (Mod1,
+         * Mod2, etc).
+         *
+         * Since our modifier logic (both for internal shortcut
+         * processing, and e.g. the kitty keyboard protocol) makes
+         * very few assumptions on available modifiers, which keys map
+         * to which modifier etc, the presence of virtual modifiers
+         * causes various things to break.
+         *
+         * For example, if a foot shortcut is Mod1+b (i.e. Alt+b), it
+         * won't match if the compositor _also_ sets the Alt modifier
+         * (the corresponding shortcut in foot would be Alt+Mod1+b).
+         *
+         * See https://codeberg.org/dnkl/foot/issues/2009
+         *
+         * Mutter (GNOME) is known to set the virtual modifiers in
+         * addtiion to the real modifiers.
+         *
+         * As far as I know, there's no compositor that _only_ sets
+         * virtual modifiers (don't think that's even legal...?)
+         */
+        {
+            xkb_mod_index_t alt = xkb_keymap_mod_get_index(seat->kbd.xkb_keymap, XKB_VMOD_NAME_ALT);
+            xkb_mod_index_t meta = xkb_keymap_mod_get_index(seat->kbd.xkb_keymap, XKB_VMOD_NAME_META);
+            xkb_mod_index_t super = xkb_keymap_mod_get_index(seat->kbd.xkb_keymap, XKB_VMOD_NAME_SUPER);
+            xkb_mod_index_t hyper = xkb_keymap_mod_get_index(seat->kbd.xkb_keymap, XKB_VMOD_NAME_HYPER);
+            xkb_mod_index_t num_lock = xkb_keymap_mod_get_index(seat->kbd.xkb_keymap, XKB_VMOD_NAME_NUM);
+            xkb_mod_index_t scroll_lock = xkb_keymap_mod_get_index(seat->kbd.xkb_keymap, XKB_VMOD_NAME_SCROLL);
+            xkb_mod_index_t level_three = xkb_keymap_mod_get_index(seat->kbd.xkb_keymap, XKB_VMOD_NAME_LEVEL3);
+            xkb_mod_index_t level_five = xkb_keymap_mod_get_index(seat->kbd.xkb_keymap, XKB_VMOD_NAME_LEVEL5);
+
+            xkb_mod_index_t ignore = 0;
+
+            if (alt != XKB_MOD_INVALID) ignore |= 1 << alt;
+            if (meta != XKB_MOD_INVALID) ignore |= 1 << meta;
+            if (super != XKB_MOD_INVALID) ignore |= 1 << super;
+            if (hyper != XKB_MOD_INVALID) ignore |= 1 << hyper;
+            if (num_lock != XKB_MOD_INVALID) ignore |= 1 << num_lock;
+            if (scroll_lock != XKB_MOD_INVALID) ignore |= 1 << scroll_lock;
+            if (level_three != XKB_MOD_INVALID) ignore |= 1 << level_three;
+            if (level_five != XKB_MOD_INVALID) ignore |= 1 << level_five;
+
+            seat->kbd.virtual_modifiers = ignore;
+        }
+
         seat->kbd.key_arrow_up = xkb_keymap_key_by_name(seat->kbd.xkb_keymap, "UP");
         seat->kbd.key_arrow_down = xkb_keymap_key_by_name(seat->kbd.xkb_keymap, "DOWN");
     }
 
-    munmap(map_str, size);
-    close(fd);
-
     key_binding_load_keymap(wayl->key_binding_manager, seat);
+
+err:
+    close(fd);
 }
 
 static void
 keyboard_enter(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
                struct wl_surface *surface, struct wl_array *keys)
 {
-    xassert(surface != NULL);
     xassert(serial != 0);
+
+    if (unlikely(surface == NULL)) {
+        /* Seen on Hyprland */
+        return;
+    }
 
     struct seat *seat = data;
     struct wl_window *win = wl_surface_get_user_data(surface);
@@ -717,8 +789,16 @@ keyboard_leave(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
     seat->kbd.alt = false;
     seat->kbd.ctrl = false;
     seat->kbd.super = false;
+
     if (seat->kbd.xkb_compose_state != NULL)
         xkb_compose_state_reset(seat->kbd.xkb_compose_state);
+
+    if (seat->kbd.xkb_state != NULL && seat->kbd.xkb_keymap != NULL) {
+        const xkb_layout_index_t layout_count = xkb_keymap_num_layouts(seat->kbd.xkb_keymap);
+
+        for (xkb_layout_index_t i = 0; i < layout_count; i++)
+            xkb_state_update_mask(seat->kbd.xkb_state, 0, 0, 0, i, i, i);
+    }
 
     if (old_focused != NULL) {
         seat->pointer.hidden = false;
@@ -1527,6 +1607,9 @@ key_press_release(struct seat *seat, struct terminal *term, uint32_t serial,
     if (released)
         stop_repeater(seat, key);
 
+    if (pressed)
+        seat->kbd.last_shortcut_sym = XKB_KEYSYM_MAX + 1;
+
     bool should_repeat =
         pressed && xkb_keymap_key_repeats(seat->kbd.xkb_keymap, key);
 
@@ -1562,31 +1645,34 @@ key_press_release(struct seat *seat, struct terminal *term, uint32_t serial,
         seat->wayl->key_binding_manager, term->conf, seat);
     xassert(bindings != NULL);
 
-    if (pressed) {
-        if (term->unicode_mode.active) {
+    if (term->unicode_mode.active) {
+        if (pressed)
             unicode_mode_input(seat, term, sym);
-            return;
-        }
+        return;
+    }
 
-        else if (term->is_searching) {
+    else if (term->is_searching) {
+        if (pressed) {
             if (should_repeat)
                 start_repeater(seat, key);
 
             search_input(
                 seat, term, bindings, key, sym, mods, consumed,
                 raw_syms, raw_count, serial);
-            return;
         }
+        return;
+    }
 
-        else  if (urls_mode_is_active(term)) {
+    else  if (urls_mode_is_active(term)) {
+        if (pressed) {
             if (should_repeat)
                 start_repeater(seat, key);
 
             urls_input(
                 seat, term, bindings, key, sym, mods, consumed,
                 raw_syms, raw_count, serial);
-            return;
         }
+        return;
     }
 
 #if defined(_DEBUG) && defined(LOG_ENABLE_DBG) && LOG_ENABLE_DBG
@@ -1628,6 +1714,7 @@ key_press_release(struct seat *seat, struct terminal *term, uint32_t serial,
                 if (bind->k.sym == raw_syms[i] &&
                     execute_binding(seat, term, bind, serial, 1))
                 {
+                    seat->kbd.last_shortcut_sym = sym;
                     goto maybe_repeat;
                 }
             }
@@ -1641,6 +1728,7 @@ key_press_release(struct seat *seat, struct terminal *term, uint32_t serial,
                 bind->mods == (mods & ~consumed) &&
                 execute_binding(seat, term, bind, serial, 1))
             {
+                seat->kbd.last_shortcut_sym = sym;
                 goto maybe_repeat;
             }
         }
@@ -1656,10 +1744,29 @@ key_press_release(struct seat *seat, struct terminal *term, uint32_t serial,
                 if (code->item == key &&
                     execute_binding(seat, term, bind, serial, 1))
                 {
+                    seat->kbd.last_shortcut_sym = sym;
                     goto maybe_repeat;
                 }
             }
         }
+    }
+
+    if (released && seat->kbd.last_shortcut_sym == sym) {
+        /*
+         * Don't process a release event, if it corresponds to a
+         * triggered shortcut.
+         *
+         * 1. If we consumed a key (press) event, we shouldn't emit an
+         *    escape for its release event.
+         * 2. Ignoring the incorrectness of doing so; this also caused
+         *    us to reset the viewport.
+         *
+         * Background: if the kitty keyboard protocol was enabled,
+         * then the viewport was instantly reset to the bottom, after
+         * scrolling up.
+         */
+        //seat->kbd.last_shortcut_sym = XKB_KEYSYM_MAX + 1;
+        goto maybe_repeat;
     }
 
     /*
@@ -1759,6 +1866,10 @@ keyboard_modifiers(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
 {
     struct seat *seat = data;
 
+    mods_depressed &= ~seat->kbd.virtual_modifiers;
+    mods_latched &= ~seat->kbd.virtual_modifiers;
+    mods_locked &= ~seat->kbd.virtual_modifiers;
+
 #if defined(_DEBUG)
     char depressed[256];
     char latched[256];
@@ -1805,7 +1916,7 @@ keyboard_modifiers(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
 UNITTEST
 {
     int chan[2];
-    pipe2(chan, O_CLOEXEC);
+    xassert(pipe2(chan, O_CLOEXEC) == 0);
 
     xassert(chan[0] >= 0);
     xassert(chan[1] >= 0);
@@ -2228,7 +2339,7 @@ is_top_left(const struct terminal *term, int x, int y)
 {
     int csd_border_size = term->conf->csd.border_width;
     return (
-        (!term->window->is_tiled_top && !term->window->is_tiled_left) &&
+        (!term->window->is_constrained_top && !term->window->is_constrained_left) &&
         ((term->active_surface == TERM_SURF_BORDER_LEFT && y < 10 * term->scale) ||
          (term->active_surface == TERM_SURF_BORDER_TOP && x < (10 + csd_border_size) * term->scale)));
 }
@@ -2238,7 +2349,7 @@ is_top_right(const struct terminal *term, int x, int y)
 {
     int csd_border_size = term->conf->csd.border_width;
     return (
-        (!term->window->is_tiled_top && !term->window->is_tiled_right) &&
+        (!term->window->is_constrained_top && !term->window->is_constrained_right) &&
         ((term->active_surface == TERM_SURF_BORDER_RIGHT && y < 10 * term->scale) ||
          (term->active_surface == TERM_SURF_BORDER_TOP && x > term->width + 1 * csd_border_size * term->scale - 10 * term->scale)));
 }
@@ -2249,7 +2360,7 @@ is_bottom_left(const struct terminal *term, int x, int y)
     int csd_title_size = term->conf->csd.title_height;
     int csd_border_size = term->conf->csd.border_width;
     return (
-        (!term->window->is_tiled_bottom && !term->window->is_tiled_left) &&
+        (!term->window->is_constrained_bottom && !term->window->is_constrained_left) &&
         ((term->active_surface == TERM_SURF_BORDER_LEFT && y > csd_title_size * term->scale + term->height) ||
          (term->active_surface == TERM_SURF_BORDER_BOTTOM && x < (10 + csd_border_size) * term->scale)));
 }
@@ -2260,7 +2371,7 @@ is_bottom_right(const struct terminal *term, int x, int y)
     int csd_title_size = term->conf->csd.title_height;
     int csd_border_size = term->conf->csd.border_width;
     return (
-        (!term->window->is_tiled_bottom && !term->window->is_tiled_right) &&
+        (!term->window->is_constrained_bottom && !term->window->is_constrained_right) &&
         ((term->active_surface == TERM_SURF_BORDER_RIGHT && y > csd_title_size * term->scale + term->height) ||
          (term->active_surface == TERM_SURF_BORDER_BOTTOM && x > term->width + 1 * csd_border_size * term->scale - 10 * term->scale)));
 }
@@ -2272,10 +2383,23 @@ xcursor_for_csd_border(struct terminal *term, int x, int y)
     else if (is_top_right(term, x, y))                        return CURSOR_SHAPE_TOP_RIGHT_CORNER;
     else if (is_bottom_left(term, x, y))                      return CURSOR_SHAPE_BOTTOM_LEFT_CORNER;
     else if (is_bottom_right(term, x, y))                     return CURSOR_SHAPE_BOTTOM_RIGHT_CORNER;
-    else if (term->active_surface == TERM_SURF_BORDER_LEFT)   return CURSOR_SHAPE_LEFT_SIDE;
-    else if (term->active_surface == TERM_SURF_BORDER_RIGHT)  return CURSOR_SHAPE_RIGHT_SIDE;
-    else if (term->active_surface == TERM_SURF_BORDER_TOP)    return CURSOR_SHAPE_TOP_SIDE;
-    else if (term->active_surface == TERM_SURF_BORDER_BOTTOM) return CURSOR_SHAPE_BOTTOM_SIDE;
+
+    else if (term->active_surface == TERM_SURF_BORDER_LEFT)
+        return !term->window->is_constrained_left
+            ? CURSOR_SHAPE_LEFT_SIDE : CURSOR_SHAPE_LEFT_PTR;
+
+    else if (term->active_surface == TERM_SURF_BORDER_RIGHT)
+        return !term->window->is_constrained_right
+            ? CURSOR_SHAPE_RIGHT_SIDE : CURSOR_SHAPE_LEFT_PTR;
+
+    else if (term->active_surface == TERM_SURF_BORDER_TOP)
+        return !term->window->is_constrained_top
+            ? CURSOR_SHAPE_TOP_SIDE : CURSOR_SHAPE_LEFT_PTR;
+
+    else if (term->active_surface == TERM_SURF_BORDER_BOTTOM)
+        return !term->window->is_constrained_bottom
+            ? CURSOR_SHAPE_BOTTOM_SIDE : CURSOR_SHAPE_LEFT_PTR;
+
     else {
         BUG("Unreachable");
         return CURSOR_SHAPE_NONE;
@@ -2291,12 +2415,12 @@ mouse_button_state_reset(struct seat *seat)
     memset(&seat->mouse.last_time, 0, sizeof(seat->mouse.last_time));
 }
 
-static void
+ void
 mouse_coord_pixel_to_cell(struct seat *seat, const struct terminal *term,
                           int x, int y)
 {
     /*
-     * Translate x,y pixel coordinate to a cell coordinate, or -1
+     * Translate x,y pixel coordinate to a cell coordinate, or clamp
      * if the cursor is outside the grid. I.e. if it is inside the
      * margins.
      */
@@ -3043,15 +3167,8 @@ wl_pointer_button(void *data, struct wl_pointer *wl_pointer,
     case TERM_SURF_BORDER_RIGHT:
     case TERM_SURF_BORDER_TOP:
     case TERM_SURF_BORDER_BOTTOM: {
-        static const enum xdg_toplevel_resize_edge map[] = {
-            [TERM_SURF_BORDER_LEFT] = XDG_TOPLEVEL_RESIZE_EDGE_LEFT,
-            [TERM_SURF_BORDER_RIGHT] = XDG_TOPLEVEL_RESIZE_EDGE_RIGHT,
-            [TERM_SURF_BORDER_TOP] = XDG_TOPLEVEL_RESIZE_EDGE_TOP,
-            [TERM_SURF_BORDER_BOTTOM] = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM,
-        };
-
         if (button == BTN_LEFT && state == WL_POINTER_BUTTON_STATE_PRESSED) {
-            enum xdg_toplevel_resize_edge resize_type;
+            enum xdg_toplevel_resize_edge resize_type = XDG_TOPLEVEL_RESIZE_EDGE_NONE;
 
             int x = seat->mouse.x;
             int y = seat->mouse.y;
@@ -3064,11 +3181,36 @@ wl_pointer_button(void *data, struct wl_pointer *wl_pointer,
                 resize_type = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT;
             else if (is_bottom_right(term, x, y))
                 resize_type = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT;
-            else
-                resize_type = map[term->active_surface];
+            else {
+                if (term->active_surface == TERM_SURF_BORDER_LEFT &&
+                    !term->window->is_constrained_left)
+                {
+                    resize_type = XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+                }
 
-            xdg_toplevel_resize(
-                term->window->xdg_toplevel, seat->wl_seat, serial, resize_type);
+                else if (term->active_surface == TERM_SURF_BORDER_RIGHT &&
+                    !term->window->is_constrained_right)
+                {
+                    resize_type = XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+                }
+
+                else if (term->active_surface == TERM_SURF_BORDER_TOP &&
+                    !term->window->is_constrained_top)
+                {
+                    resize_type = XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+                }
+
+                else if (term->active_surface == TERM_SURF_BORDER_BOTTOM &&
+                    !term->window->is_constrained_bottom)
+                {
+                    resize_type = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+                }
+            }
+
+            if (resize_type != XDG_TOPLEVEL_RESIZE_EDGE_NONE) {
+                xdg_toplevel_resize(
+                    term->window->xdg_toplevel, seat->wl_seat, serial, resize_type);
+            }
         }
         return;
     }

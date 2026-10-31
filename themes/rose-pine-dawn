@@ -1,10 +1,12 @@
 # -*- conf -*-
 # Rosé Pine Dawn
 
-[cursor]
-color=faf4ed 575279
+[main]
+initial-color-theme=light
 
-[colors]
+
+[colors-light]
+cursor=faf4ed 575279
 background=faf4ed
 foreground=575279
 

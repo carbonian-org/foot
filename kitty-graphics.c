@@ -27,6 +27,7 @@
 #include "srgb.h"
 #include "terminal.h"
 #include "util.h"
+#include "wayland.h"
 #include "xmalloc.h"
 #include "xsnprintf.h"
 
@@ -357,7 +358,7 @@ static uint32_t *
 to_argb(const struct terminal *term, const uint8_t *src, int width, int height,
         int channels, bool *opaque)
 {
-    const bool linear = render_do_linear_blending(term);
+    const bool linear = wayl_do_linear_blending(term->wl, term->conf);
     size_t count, bytes;
     if (!size_mul(&count, width, height, 1) ||
         !size_mul(&bytes, count, sizeof(uint32_t), 1))

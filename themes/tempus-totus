@@ -3,10 +3,11 @@
 # author: Protesilaos Stavrou (https://protesilaos.com)
 # description: Light theme for prose or for coding in an open space (WCAG AAA compliant)
 
-#[cursor]
-#color = ffffff 4a484d
+[main]
+initial-color-theme=light
 
-[colors]
+[colors-light]
+#cursor = ffffff 4a484d
 foreground = 4a484d
 background = ffffff
 regular0 = 4a484d

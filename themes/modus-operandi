@@ -3,7 +3,11 @@
 # modus-operandi
 # See: https://protesilaos.com/emacs/modus-themes
 #
-[colors]
+
+[main]
+initial-color-theme=light
+
+[colors-light]
 background=ffffff
 foreground=000000
 regular0=000000
@@ -22,3 +26,5 @@ bright4=2544bb
 bright5=5317ac
 bright6=005a5f
 bright7=ffffff
+
+jump-labels=dce0e8 0000ff

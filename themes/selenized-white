@@ -1,10 +1,11 @@
 # -*- conf -*-
 # Selenized white
 
-[cursor]
-color=ffffff 009a8a
+[main]
+initial-color-theme=light
 
-[colors]
+[colors-light]
+cursor=ffffff 009a8a
 background= ffffff
 foreground= 474747
 

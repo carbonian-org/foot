@@ -3,10 +3,11 @@
 # author: Protesilaos Stavrou (https://protesilaos.com)
 # description: Light, pleasant theme optimised for long writing/coding sessions (WCAG AA compliant)
 
-#[cursor]
-#color = fff5f3 4d595f
+[main]
+initial-color-theme=light
 
-[colors]
+[colors-light]
+#cursor = fff5f3 4d595f
 foreground = 4d595f
 background = fff5f3
 regular0 = 4d595f

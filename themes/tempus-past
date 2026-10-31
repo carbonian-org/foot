@@ -3,10 +3,11 @@
 # author: Protesilaos Stavrou (https://protesilaos.com)
 # description: Light theme inspired by old vaporwave concept art (WCAG AA compliant)
 
-#[cursor]
-#color = f3f2f4 53545b
+[main]
+initial-color-theme=light
 
-[colors]
+[colors-light]
+#cursor = f3f2f4 53545b
 foreground = 53545b
 background = f3f2f4
 regular0 = 53545b

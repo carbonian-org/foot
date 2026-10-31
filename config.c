@@ -106,6 +106,47 @@ static const uint32_t default_sixel_colors[16] = {
     0xffcccccc,
 };
 
+static const char *const default_url_regex_string =
+    "("
+        "("
+            "(https?://|mailto:|ftp://|file:|ssh:|ssh://|git://|tel:|magnet:|ipfs://|ipns://|gemini://|gopher://|news:)"
+            "|"
+            "www\\."
+        ")"
+        "("
+            /* Safe + reserved + some unsafe characters parenthesis and double quotes omitted (we only allow them when balanced) */
+            "[0-9a-zA-Z:/?#@!$&*+,;=.~_%^'\\-]+"
+            "|"
+             /* Balanced "(...)". Content is same as above, plus all _other_ characters we require to be balanced */
+            "\\([]\\[\"0-9a-zA-Z:/?#@!$&'*+,;=.~_%^\\-]+\\)"
+            "|"
+             /* Balanced "[...]". Content is same as above, plus all _other_ characters we require to be balanced */
+            "\\[[\\(\\)\"0-9a-zA-Z:/?#@!$&'*+,;=.~_%^\\-]+\\]"
+            "|"
+             /* Balanced '"..."'. Content is same as above, plus all _other_ characters we require to be balanced */
+            "\"[]\\[\\(\\)0-9a-zA-Z:/?#@!$&'*+,;=.~_%^\\-]+\""
+            "|"
+             /* Balanced "'...'". Content is same as above, plus all _other_ characters we require to be balanced */
+            "'[]\\[\\(\\)0-9a-zA-Z:/?#@!$&*+,;=.~_%^\\-]+'"
+        ")+"
+        "("
+            /* Same as above, except :?!,;.' are excluded */
+            "[0-9a-zA-Z/#@$&*+=~_%^\\-]"
+            "|"
+             /* Balanced "(...)". Content is same as above, plus all _other_ characters we require to be balanced */
+            "\\([]\\[\"0-9a-zA-Z:/?#@!$&'*+,;=.~_%^\\-]+\\)"
+            "|"
+             /* Balanced "[...]". Content is same as above, plus all _other_ characters we require to be balanced */
+            "\\[[\\(\\)\"0-9a-zA-Z:/?#@!$&'*+,;=.~_%^\\-]+\\]"
+            "|"
+             /* Balanced '"..."'. Content is same as above, plus all _other_ characters we require to be balanced */
+            "\"[]\\[\\(\\)0-9a-zA-Z:/?#@!$&'*+,;=.~_%^\\-]+\""
+            "|"
+             /* Balanced "'...'". Content is same as above, plus all _other_ characters we require to be balanced */
+            "'[]\\[\\(\\)0-9a-zA-Z:/?#@!$&*+,;=.~_%^\\-]+'"
+        ")"
+    ")";
+
 static const char *const binding_action_map[] = {
     [BIND_ACTION_NONE] = NULL,
     [BIND_ACTION_NOOP] = "noop",
@@ -142,6 +183,9 @@ static const char *const binding_action_map[] = {
     [BIND_ACTION_QUIT] = "quit",
     [BIND_ACTION_REGEX_LAUNCH] = "regex-launch",
     [BIND_ACTION_REGEX_COPY] = "regex-copy",
+    [BIND_ACTION_THEME_SWITCH_DARK] = "color-theme-switch-dark",
+    [BIND_ACTION_THEME_SWITCH_LIGHT] = "color-theme-switch-light",
+    [BIND_ACTION_THEME_TOGGLE] = "color-theme-toggle",
 
     /* Mouse-specific actions */
     [BIND_ACTION_SCROLLBACK_UP_MOUSE] = "scrollback-up-mouse",
@@ -471,8 +515,12 @@ str_to_ulong(const char *s, int base, unsigned long *res)
     errno = 0;
     char *end = NULL;
 
-    *res = strtoul(s, &end, base);
-    return errno == 0 && *end == '\0';
+    unsigned long v = strtoul(s, &end, base);
+    if (!(errno == 0 && *end == '\0'))
+        return false;
+
+    *res = v;
+    return true;
 }
 
 static bool NOINLINE
@@ -541,12 +589,13 @@ value_to_float(struct context *ctx, float *res)
     errno = 0;
     char *end = NULL;
 
-    *res = strtof(s, &end);
+    float v = strtof(s, &end);
     if (!(errno == 0 && *end == '\0')) {
         LOG_CONTEXTUAL_ERR("invalid decimal value");
         return false;
     }
 
+    *res = v;
     return true;
 }
 
@@ -638,7 +687,6 @@ value_to_enum(struct context *ctx, const char **value_map, int *res)
         valid_values[idx - 2] = '\0';
 
     LOG_CONTEXTUAL_ERR("not one of %s", valid_values);
-    *res = -1;
     return false;
 }
 
@@ -687,14 +735,18 @@ value_to_two_colors(struct context *ctx,
         goto out;
     }
 
+    uint32_t a, b;
+
     ctx->value = first_as_str;
-    if (!value_to_color(ctx, first, allow_alpha))
+    if (!value_to_color(ctx, &a, allow_alpha))
         goto out;
 
     ctx->value = second_as_str;
-    if (!value_to_color(ctx, second, allow_alpha))
+    if (!value_to_color(ctx, &b, allow_alpha))
         goto out;
 
+    *first = a;
+    *second = b;
     ret = true;
 
 out:
@@ -912,6 +964,9 @@ parse_section_main(struct context *ctx)
     else if (streq(key, "app-id"))
         return value_to_str(ctx, &conf->app_id);
 
+    else if (streq(key, "toplevel-tag"))
+        return value_to_str(ctx, &conf->toplevel_tag);
+
     else if (streq(key, "initial-window-size-pixels")) {
         if (!value_to_dimensions(ctx, &conf->size.width, &conf->size.height))
             return false;
@@ -929,22 +984,52 @@ parse_section_main(struct context *ctx)
     }
 
     else if (streq(key, "pad")) {
-        unsigned x, y;
-        char mode[16] = {0};
+        unsigned x, y, left, top, right, bottom;
+        char mode[64] = {0};
+        int ret = sscanf(value, "%ux%ux%ux%u %63s", &left, &top, &right, &bottom, mode);
+        enum center_when center = CENTER_NEVER;
 
-        int ret = sscanf(value, "%ux%u %15s", &x, &y, mode);
-        bool center = strcasecmp(mode, "center") == 0;
-        bool invalid_mode = !center && mode[0] != '\0';
+        if (ret == 5) {
+            if (strcasecmp(mode, "center") == 0)
+                center = CENTER_ALWAYS;
+            else if (strcasecmp(mode, "center-when-fullscreen") == 0)
+                center = CENTER_FULLSCREEN;
+            else if (strcasecmp(mode, "center-when-maximized-and-fullscreen") == 0)
+                center = CENTER_MAXIMIZED_AND_FULLSCREEN;
+            else
+                center = CENTER_INVALID;
+        } else if (ret < 4) {
+            ret = sscanf(value, "%ux%u %63s", &x, &y, mode);
+            if (ret >= 2) {
+                left = right = x;
+                top = bottom = y;
+                if (ret == 3) {
+                    if (strcasecmp(mode, "center") == 0)
+                        center = CENTER_ALWAYS;
+                    else if (strcasecmp(mode, "center-when-fullscreen") == 0)
+                        center = CENTER_FULLSCREEN;
+                    else if (strcasecmp(mode, "center-when-maximized-and-fullscreen") == 0)
+                        center = CENTER_MAXIMIZED_AND_FULLSCREEN;
+                    else
+                        center = CENTER_INVALID;
+                }
+            }
+        }
 
-        if ((ret != 2 && ret != 3) || invalid_mode) {
+        if ((ret < 2 || ret > 5) || center == CENTER_INVALID) {
             LOG_CONTEXTUAL_ERR(
-                "invalid padding (must be in the form PAD_XxPAD_Y [center])");
+                "invalid padding (must be in the form RIGHTxTOPxLEFTxBOTTOM or XxY "
+                "[center|"
+                "center-when-fullscreen|"
+                "center-when-maximized-and-fullscreen])");
             return false;
         }
 
-        conf->pad_x = x;
-        conf->pad_y = y;
-        conf->center = center;
+        conf->pad_left   = left;
+        conf->pad_top    = top;
+        conf->pad_right  = right;
+        conf->pad_bottom = bottom;
+        conf->center_when = (ret == 4 || ret == 2) ? CENTER_NEVER : center;
         return true;
     }
 
@@ -1083,17 +1168,20 @@ parse_section_main(struct context *ctx)
         return true;
     }
 
-    else if (streq(key, "gamma-correct-blending")) {
-        bool gamma_correct;
-        if (!value_to_bool(ctx, &gamma_correct))
-            return false;
+    else if (streq(key, "gamma-correct-blending"))
+        return value_to_bool(ctx, &conf->gamma_correct);
 
-        conf->gamma_correct =
-            gamma_correct
-                ? GAMMA_CORRECT_ENABLED
-                : GAMMA_CORRECT_DISABLED;
-        return true;
+    else if (streq(key, "initial-color-theme")) {
+        _Static_assert(
+            sizeof(conf->initial_color_theme) == sizeof(int),
+            "enum is not 32-bit");
+
+        return value_to_enum(ctx, (const char*[]){
+            "dark", "light", NULL}, (int *)&conf->initial_color_theme);
     }
+
+    else if (streq(key, "uppercase-regex-insert"))
+        return value_to_bool(ctx, &conf->uppercase_regex_insert);
 
     else {
         LOG_CONTEXTUAL_ERR("not a valid option: %s", key);
@@ -1223,6 +1311,14 @@ parse_section_url(struct context *ctx)
     else if (streq(key, "label-letters"))
         return value_to_wchars(ctx, &conf->url.label_letters);
 
+    else if (streq(key, "style")) {
+        _Static_assert(sizeof(conf->url.style) == sizeof(int),
+                       "enum is not 32-bit");
+        return value_to_enum(
+            ctx, (const char *[]){"none", "single", "double", "curly", "dotted", "dashed", NULL},
+            (int *)&conf->url.style);
+    }
+
     else if (streq(key, "osc8-underline")) {
         _Static_assert(sizeof(conf->url.osc8_underline) == sizeof(int),
                        "enum is not 32-bit");
@@ -1338,10 +1434,9 @@ parse_section_regex(struct context *ctx)
     }
 }
 
-static bool
-parse_section_colors(struct context *ctx)
+static bool NOINLINE
+parse_color_theme(struct context *ctx, struct color_theme *theme)
 {
-    struct config *conf = ctx->conf;
     const char *key = ctx->key;
 
     size_t key_len = strlen(key);
@@ -1350,28 +1445,26 @@ parse_section_colors(struct context *ctx)
 
     if (isdigit(key[0])) {
         unsigned long index;
-        if (!str_to_ulong(key, 0, &index) ||
-            index >= ALEN(conf->colors.table))
-        {
+        if (!str_to_ulong(key, 0, &index) || index >= ALEN(theme->table)) {
             LOG_CONTEXTUAL_ERR(
                 "invalid color palette index: %s (not in range 0-%zu)",
-                key, ALEN(conf->colors.table));
+                key, ALEN(theme->table));
             return false;
         }
-        color = &conf->colors.table[index];
+        color = &theme->table[index];
     }
 
     else if (key_len == 8 && str_has_prefix(key, "regular") && last_digit < 8)
-        color = &conf->colors.table[last_digit];
+        color = &theme->table[last_digit];
 
     else if (key_len == 7 && str_has_prefix(key, "bright") && last_digit < 8)
-        color = &conf->colors.table[8 + last_digit];
+        color = &theme->table[8 + last_digit];
 
     else if (key_len == 4 && str_has_prefix(key, "dim") && last_digit < 8) {
-        if (!value_to_color(ctx, &conf->colors.dim[last_digit], false))
+        if (!value_to_color(ctx, &theme->dim[last_digit], false))
             return false;
 
-        conf->colors.use_custom.dim |= 1 << last_digit;
+        theme->use_custom.dim |= 1 << last_digit;
         return true;
     }
 
@@ -1380,76 +1473,90 @@ parse_section_colors(struct context *ctx)
               (key_len == 7 && key[5] == '1' && last_digit < 6)))
     {
         size_t idx = key_len == 6 ? last_digit : 10 + last_digit;
-        return value_to_color(ctx, &conf->colors.sixel[idx], false);
+        return value_to_color(ctx, &theme->sixel[idx], false);
     }
 
-    else if (streq(key, "flash")) color = &conf->colors.flash;
-    else if (streq(key, "foreground")) color = &conf->colors.fg;
-    else if (streq(key, "background")) color = &conf->colors.bg;
-    else if (streq(key, "selection-foreground")) color = &conf->colors.selection_fg;
-    else if (streq(key, "selection-background")) color = &conf->colors.selection_bg;
+    else if (streq(key, "flash")) color = &theme->flash;
+    else if (streq(key, "foreground")) color = &theme->fg;
+    else if (streq(key, "background")) color = &theme->bg;
+    else if (streq(key, "selection-foreground")) color = &theme->selection_fg;
+    else if (streq(key, "selection-background")) color = &theme->selection_bg;
 
     else if (streq(key, "jump-labels")) {
         if (!value_to_two_colors(
                 ctx,
-                &conf->colors.jump_label.fg,
-                &conf->colors.jump_label.bg,
+                &theme->jump_label.fg,
+                &theme->jump_label.bg,
                 false))
         {
             return false;
         }
 
-        conf->colors.use_custom.jump_label = true;
+        theme->use_custom.jump_label = true;
         return true;
     }
 
     else if (streq(key, "scrollback-indicator")) {
         if (!value_to_two_colors(
                 ctx,
-                &conf->colors.scrollback_indicator.fg,
-                &conf->colors.scrollback_indicator.bg,
+                &theme->scrollback_indicator.fg,
+                &theme->scrollback_indicator.bg,
                 false))
         {
             return false;
         }
 
-        conf->colors.use_custom.scrollback_indicator = true;
+        theme->use_custom.scrollback_indicator = true;
         return true;
     }
 
     else if (streq(key, "search-box-no-match")) {
         if (!value_to_two_colors(
                 ctx,
-                &conf->colors.search_box.no_match.fg,
-                &conf->colors.search_box.no_match.bg,
+                &theme->search_box.no_match.fg,
+                &theme->search_box.no_match.bg,
                 false))
         {
             return false;
         }
 
-        conf->colors.use_custom.search_box_no_match = true;
+        theme->use_custom.search_box_no_match = true;
         return true;
     }
 
     else if (streq(key, "search-box-match")) {
         if (!value_to_two_colors(
                 ctx,
-                &conf->colors.search_box.match.fg,
-                &conf->colors.search_box.match.bg,
+                &theme->search_box.match.fg,
+                &theme->search_box.match.bg,
                 false))
         {
             return false;
         }
 
-        conf->colors.use_custom.search_box_match = true;
+        theme->use_custom.search_box_match = true;
+        return true;
+    }
+
+    else if (streq(key, "cursor")) {
+        if (!value_to_two_colors(
+                ctx,
+                &theme->cursor.text,
+                &theme->cursor.cursor,
+                false))
+        {
+            return false;
+        }
+
+        theme->use_custom.cursor = true;
         return true;
     }
 
     else if (streq(key, "urls")) {
-        if (!value_to_color(ctx, &conf->colors.url, false))
+        if (!value_to_color(ctx, &theme->url, false))
             return false;
 
-        conf->colors.use_custom.url = true;
+        theme->use_custom.url = true;
         return true;
     }
 
@@ -1463,7 +1570,7 @@ parse_section_colors(struct context *ctx)
             return false;
         }
 
-        conf->colors.alpha = alpha * 65535.;
+        theme->alpha = alpha * 65535.;
         return true;
     }
 
@@ -1477,10 +1584,32 @@ parse_section_colors(struct context *ctx)
             return false;
         }
 
-        conf->colors.flash_alpha = alpha * 65535.;
+        theme->flash_alpha = alpha * 65535.;
         return true;
     }
 
+    else if (streq(key, "alpha-mode")) {
+        _Static_assert(sizeof(theme->alpha_mode) == sizeof(int),
+        "enum is not 32-bit");
+
+        return value_to_enum(
+            ctx,
+            (const char *[]){"default", "matching", "all", NULL},
+            (int *)&theme->alpha_mode);
+    }
+
+    else if (streq(key, "dim-blend-towards")) {
+        _Static_assert(sizeof(theme->dim_blend_towards) == sizeof(int),
+                       "enum is not 32-bit");
+
+        return value_to_enum(
+            ctx,
+            (const char *[]){"black", "white", NULL},
+            (int *)&theme->dim_blend_towards);
+    }
+
+    else if (streq(key, "blur"))
+        return value_to_bool(ctx, &theme->blur);
 
     else {
         LOG_CONTEXTUAL_ERR("not valid option");
@@ -1493,6 +1622,18 @@ parse_section_colors(struct context *ctx)
 
     *color = color_value;
     return true;
+}
+
+static bool
+parse_section_colors_dark(struct context *ctx)
+{
+    return parse_color_theme(ctx, &ctx->conf->colors_dark);
+}
+
+static bool
+parse_section_colors_light(struct context *ctx)
+{
+    return parse_color_theme(ctx, &ctx->conf->colors_light);
 }
 
 static bool
@@ -1527,26 +1668,32 @@ parse_section_cursor(struct context *ctx)
     else if (streq(key, "blink-rate"))
         return value_to_uint32(ctx, 10, &conf->cursor.blink.rate_ms);
 
-    else if (streq(key, "color")) {
-        if (!value_to_two_colors(
-                ctx,
-                &conf->cursor.color.text,
-                &conf->cursor.color.cursor,
-                false))
-        {
-            return false;
-        }
-
-        conf->cursor.color.text |= 1u << 31;
-        conf->cursor.color.cursor |= 1u << 31;
-        return true;
-    }
-
     else if (streq(key, "beam-thickness"))
         return value_to_pt_or_px(ctx, &conf->cursor.beam_thickness);
 
     else if (streq(key, "underline-thickness"))
         return value_to_pt_or_px(ctx, &conf->cursor.underline_thickness);
+
+    /*
+     * Carbonian: [cursor].color, removed upstream in 1.26, is read as
+     * [colors-dark].cursor, without a deprecation warning. It goes,
+     * with the [colors] alias below, once Carbonian's palette.py writes
+     * the [colors-dark] format (the palette file is machine-written: a
+     * warning on every start would only be noise).
+     */
+    else if (streq(key, "color")) {
+        if (!value_to_two_colors(
+                ctx,
+                &conf->colors_dark.cursor.text,
+                &conf->colors_dark.cursor.cursor,
+                false))
+        {
+            return false;
+        }
+
+        conf->colors_dark.use_custom.cursor = true;
+        return true;
+    }
 
     else {
         LOG_CONTEXTUAL_ERR("not a valid option: %s", key);
@@ -2040,9 +2187,101 @@ UNITTEST
 
 static bool
 modifiers_disjoint(const config_modifier_list_t *mods1,
-                const config_modifier_list_t *mods2)
+                   const config_modifier_list_t *mods2)
 {
-    return !modifiers_equal(mods1, mods2);
+    size_t count = 0;
+    tll_foreach(*mods1, it1) {
+        /*
+         * Both sets are sorted. Thus, if we're still here in
+         * iteration 2..N, then we can skip the first x items in set
+         * #2; we've already checked them against the previous items
+         * in set #1.
+         */
+        size_t skip = count;
+        tll_foreach(*mods2, it2) {
+
+            if (skip > 0) {
+                --skip;
+                continue;
+            }
+
+            int r = strcmp(it1->item, it2->item);
+            if (r == 0)
+                return false;
+            if (r < 0)
+                break;
+
+            ++count;
+        }
+    }
+    return true;
+}
+
+UNITTEST
+{
+    config_modifier_list_t mods1 = tll_init();
+    config_modifier_list_t mods2 = tll_init();
+
+    /* Both empty counts as disjoint */
+    xassert(modifiers_disjoint(&mods1, &mods2));
+
+    /* Second set being empty means it's disjoint with the first, non-empty set */
+    tll_push_back(mods1, xstrdup("foo"));
+    tll_push_back(mods1, xstrdup("bar"));
+    tll_sort(mods1, strcmp);
+    tll_sort(mods2, strcmp);
+    xassert(modifiers_disjoint(&mods1, &mods2));
+    tll_free_and_free(mods1, free);
+    tll_free_and_free(mods2, free);
+
+    /* "foo" in both sets -> not disjoint */
+    tll_push_back(mods1, xstrdup("foo"));
+    tll_push_back(mods1, xstrdup("bar"));
+    tll_push_back(mods2, xstrdup("foo"));
+    tll_sort(mods1, strcmp);
+    tll_sort(mods2, strcmp);
+    xassert(!modifiers_disjoint(&mods1, &mods2));
+    tll_free_and_free(mods1, free);
+    tll_free_and_free(mods2, free);
+
+    /* "bar in both sets -> not disjoint */
+    tll_push_back(mods1, xstrdup("foo"));
+    tll_push_back(mods1, xstrdup("bar"));
+    tll_push_back(mods2, xstrdup("bar"));
+    tll_sort(mods1, strcmp);
+    tll_sort(mods2, strcmp);
+    xassert(!modifiers_disjoint(&mods1, &mods2));
+    tll_free_and_free(mods1, free);
+    tll_free_and_free(mods2, free);
+
+    /* "foo" and "bar" in both sets -> not disjoint */
+    tll_push_back(mods1, xstrdup("foo"));
+    tll_push_back(mods1, xstrdup("bar"));
+    tll_push_back(mods2, xstrdup("foo"));
+    tll_push_back(mods2, xstrdup("bar"));
+    tll_sort(mods1, strcmp);
+    tll_sort(mods2, strcmp);
+    xassert(!modifiers_disjoint(&mods1, &mods2));
+    tll_free_and_free(mods1, free);
+    tll_free_and_free(mods2, free);
+
+    /*
+     * Disjoint, with set #2 sorting most of it's items before the
+     * items in set #1. This tests the count/skip optimization in
+     * modifiers_disjoint().
+     */
+    tll_push_back(mods1, xstrdup("ddd"));
+    tll_push_back(mods1, xstrdup("eee"));
+    tll_push_back(mods1, xstrdup("fff"));
+    tll_push_back(mods2, xstrdup("aaa"));
+    tll_push_back(mods2, xstrdup("bbb"));
+    tll_push_back(mods2, xstrdup("ccc"));
+    tll_push_back(mods2, xstrdup("ggg"));
+    tll_sort(mods1, strcmp);
+    tll_sort(mods2, strcmp);
+    xassert(modifiers_disjoint(&mods1, &mods2));
+    tll_free_and_free(mods1, free);
+    tll_free_and_free(mods2, free);
 }
 
 static char * NOINLINE
@@ -2439,9 +2678,6 @@ resolve_key_binding_collisions(struct config *conf, const char *section_name,
                 char *override_names = modifiers_to_str(
                     &conf->mouse.selection_override_modifiers, true);
 
-                if (override_names[0] != '\0')
-                    override_names[strlen(override_names) - 1] = '\0';
-
                 LOG_AND_NOTIFY_ERR(
                     "%s:%d: [%s].%s: %s%s: "
                     "modifiers conflict with 'selection-override-modifiers=%s'",
@@ -2773,6 +3009,9 @@ parse_section_tweak(struct context *ctx)
     else if (streq(key, "sixel"))
         return value_to_bool(ctx, &conf->tweak.sixel);
 
+    else if (streq(key, "dim-amount"))
+        return value_to_float(ctx, &conf->dim.amount);
+
     else if (streq(key, "kitty-graphics")) {
         if (!value_to_bool(ctx, &conf->tweak.kitty_graphics))
             return false;
@@ -2813,13 +3052,26 @@ parse_section_tweak(struct context *ctx)
 
     else if (streq(key, "surface-bit-depth")) {
         _Static_assert(sizeof(conf->tweak.surface_bit_depth) == sizeof(int),
-            "enum is not 32-bit");
+                       "enum is not 32-bit");
 
+#if defined(HAVE_PIXMAN_RGBA_16)
         return value_to_enum(
                 ctx,
-                (const char *[]){"8-bit", "10-bit", NULL},
+                (const char *[]){"auto", "8-bit", "10-bit", "16-bit", NULL},
                 (int *)&conf->tweak.surface_bit_depth);
+#else
+        return value_to_enum(
+                ctx,
+                (const char *[]){"auto", "8-bit", "10-bit", NULL},
+                (int *)&conf->tweak.surface_bit_depth);
+#endif
     }
+
+    else if (streq(key, "min-stride-alignment"))
+        return value_to_uint32(ctx, 10, &conf->tweak.min_stride_alignment);
+
+    else if (streq(key, "pre-apply-damage"))
+        return value_to_bool(ctx, &conf->tweak.preapply_damage);
 
     else {
         LOG_CONTEXTUAL_ERR("not a valid option: %s", key);
@@ -2912,7 +3164,8 @@ enum section {
     SECTION_SCROLLBACK,
     SECTION_URL,
     SECTION_REGEX,
-    SECTION_COLORS,
+    SECTION_COLORS_DARK,
+    SECTION_COLORS_LIGHT,
     SECTION_CURSOR,
     SECTION_MOUSE,
     SECTION_CSD,
@@ -2924,6 +3177,8 @@ enum section {
     SECTION_ENVIRONMENT,
     SECTION_TWEAK,
     SECTION_TOUCH,
+    SECTION_COLORS_CARBONIAN,
+
     SECTION_COUNT,
 };
 
@@ -2942,7 +3197,8 @@ static const struct {
     [SECTION_SCROLLBACK] =      {&parse_section_scrollback, "scrollback"},
     [SECTION_URL] =             {&parse_section_url, "url"},
     [SECTION_REGEX] =           {&parse_section_regex, "regex", true},
-    [SECTION_COLORS] =          {&parse_section_colors, "colors"},
+    [SECTION_COLORS_DARK] =     {&parse_section_colors_dark, "colors-dark"},
+    [SECTION_COLORS_LIGHT] =    {&parse_section_colors_light, "colors-light"},
     [SECTION_CURSOR] =          {&parse_section_cursor, "cursor"},
     [SECTION_MOUSE] =           {&parse_section_mouse, "mouse"},
     [SECTION_CSD] =             {&parse_section_csd, "csd"},
@@ -2954,6 +3210,15 @@ static const struct {
     [SECTION_ENVIRONMENT] =     {&parse_section_environment, "environment"},
     [SECTION_TWEAK] =           {&parse_section_tweak, "tweak"},
     [SECTION_TOUCH] =           {&parse_section_touch, "touch"},
+
+    /*
+     * Carbonian: [colors], removed upstream in 1.28, is parsed as
+     * [colors-dark] (the same keys: palette, dim, sixel, selection,
+     * alpha, alpha-mode, cursor, urls, ...), without a deprecation
+     * warning, during Carbonian's switch. It goes once palette.py writes
+     * [colors-dark]; see [cursor].color in parse_section_cursor().
+     */
+    [SECTION_COLORS_CARBONIAN] = {&parse_section_colors_dark, "colors"},
 };
 
 static_assert(ALEN(section_info) == SECTION_COUNT, "section info array size mismatch");
@@ -3322,21 +3587,27 @@ config_load(struct config *conf, const char *conf_path,
     enum fcft_capabilities fcft_caps = fcft_capabilities();
 
     *conf = (struct config) {
+        .conf_path = (conf_path ? xstrdup(conf_path) : NULL),
         .term = xstrdup(FOOT_DEFAULT_TERM),
         .shell = get_shell(),
         .title = xstrdup("foot"),
         .app_id = (as_server ? xstrdup("footclient") : xstrdup("foot")),
+        .toplevel_tag = xstrdup(""),
         .word_delimiters = xc32dup(U",│`|:\"'()[]{}<>"),
         .size = {
             .type = CONF_SIZE_PX,
             .width = 700,
             .height = 500,
         },
-        .pad_x = 0,
-        .pad_y = 0,
+        .pad_left = 0,
+        .pad_top = 0,
+        .pad_right = 0,
+        .pad_bottom = 0,
+        .center_when = CENTER_MAXIMIZED_AND_FULLSCREEN,
         .resize_by_cells = true,
         .resize_keep_grid = true,
         .resize_delay_ms = 100,
+        .dim = { .amount = 1.5 },
         .bold_in_bright = {
             .enabled = false,
             .palette_based = false,
@@ -3354,7 +3625,8 @@ config_load(struct config *conf, const char *conf_path,
         .underline_thickness = {.pt = 0., .px = -1},
         .strikeout_thickness = {.pt = 0., .px = -1},
         .dpi_aware = false,
-        .gamma_correct = GAMMA_CORRECT_AUTO,
+        .gamma_correct = false,
+        .uppercase_regex_insert = true,
         .security = {
             .osc52 = OSC52_ENABLED,
         },
@@ -3371,6 +3643,7 @@ config_load(struct config *conf, const char *conf_path,
         .url = {
             .label_letters = xc32dup(U"sadfjklewcmpgh"),
             .osc8_underline = OSC8_UNDERLINE_URL_MODE,
+            .style = UNDERLINE_DOTTED,
         },
         .custom_regexes = tll_init(),
         .can_shape_grapheme = fcft_caps & FCFT_CAPABILITY_GRAPHEME_SHAPING,
@@ -3383,32 +3656,34 @@ config_load(struct config *conf, const char *conf_path,
             },
             .multiplier = 3.,
         },
-        .colors = {
+        .colors_dark = {
             .fg = default_foreground,
             .bg = default_background,
             .flash = 0x7f7f00,
             .flash_alpha = 0x7fff,
             .alpha = 0xffff,
+            .alpha_mode = ALPHA_MODE_DEFAULT,
+            .dim_blend_towards = DIM_BLEND_TOWARDS_BLACK,
             .selection_fg = 0x80000000,  /* Use default bg */
             .selection_bg = 0x80000000,  /* Use default fg */
+            .cursor = {
+                .text = 0,
+                .cursor = 0,
+            },
             .use_custom = {
-                .selection = false,
                 .jump_label = false,
                 .scrollback_indicator = false,
                 .url = false,
             },
+            .blur = false,
         },
-
+        .initial_color_theme = COLOR_THEME_DARK,
         .cursor = {
             .style = CURSOR_BLOCK,
             .unfocused_style = CURSOR_UNFOCUSED_HOLLOW,
             .blink = {
                 .enabled = false,
                 .rate_ms = 500,
-            },
-            .color = {
-                .text = 0,
-                .cursor = 0,
             },
             .beam_thickness = {.pt = 1.5},
             .underline_thickness = {.pt = 0., .px = -1},
@@ -3463,11 +3738,13 @@ config_load(struct config *conf, const char *conf_path,
             .box_drawing_solid_shades = true,
             .font_monospace_warn = true,
             .sixel = true,
+            .surface_bit_depth = SHM_BITS_AUTO,
+            .min_stride_alignment = 256,
+            .preapply_damage = true,
             .kitty_graphics = false,
             .kitty_graphics_max_pixels = 4096 * 4096,
             /* 64-bit builds have the memory; a 32-bit one may be a 1 GB Pi 2 */
             .kitty_graphics_max_stored = sizeof(size_t) >= 8 ? (size_t)512 << 20 : (size_t)64 << 20,
-            .surface_bit_depth = 8,
         },
 
         .touch = {
@@ -3484,8 +3761,11 @@ config_load(struct config *conf, const char *conf_path,
         .notifications = tll_init(),
     };
 
-    memcpy(conf->colors.table, default_color_table, sizeof(default_color_table));
-    memcpy(conf->colors.sixel, default_sixel_colors, sizeof(default_sixel_colors));
+    memcpy(conf->colors_dark.table, default_color_table, sizeof(default_color_table));
+    memcpy(conf->colors_dark.sixel, default_sixel_colors, sizeof(default_sixel_colors));
+    memcpy(&conf->colors_light, &conf->colors_dark, sizeof(conf->colors_dark));
+    conf->colors_light.dim_blend_towards = DIM_BLEND_TOWARDS_WHITE;
+
     parse_modifiers(XKB_MOD_NAME_SHIFT, 5, &conf->mouse.selection_override_modifiers);
 
     tokenize_cmdline(
@@ -3495,43 +3775,10 @@ config_load(struct config *conf, const char *conf_path,
     tokenize_cmdline("xdg-open ${url}", &conf->url.launch.argv.args);
 
     {
-        /*
-         * Based on https://gist.github.com/gruber/249502, but modified:
-         *  - Do not allow {} at all
-         *  - Do allow matched []
-         */
-        const char *url_regex_string =
-            "("
-                "("
-                    "[a-z][[:alnum:]-]+:"       // protocol
-                    "("
-                        "/{1,3}|[a-z0-9%]"     // slashes (what's the OR part for?)
-                    ")"
-                    "|"
-                    "www[:digit:]{0,3}[.]"
-                    //"|"
-                    //"[a-z0-9.\\-]+[.][a-z]{2,4}/"  /* "looks like domain name followed by a slash" - remove? */
-                ")"
-                "("
-                    "[^[:space:](){}<>]+"
-                    "|"
-                    "\\(([^[:space:](){}<>]+|(\\([^[:space:](){}<>]+\\)))*\\)"
-                    "|"
-                    "\\[([^]\\[[:space:](){}<>]+|(\\[[^]\\[[:space:](){}<>]+\\]))*\\]"
-                ")+"
-                "("
-                    "\\(([^[:space:](){}<>]+|(\\([^[:space:](){}<>]+\\)))*\\)"
-                    "|"
-                    "\\[([^]\\[[:space:](){}<>]+|(\\[[^]\\[[:space:](){}<>]+\\]))*\\]"
-                    "|"
-                    "[^]\\[[:space:]`!(){};:'\".,<>?«»“”‘’]"
-                ")"
-            ")"
-        ;
 
-        int r = regcomp(&conf->url.preg, url_regex_string, REG_EXTENDED);
+        int r = regcomp(&conf->url.preg, default_url_regex_string, REG_EXTENDED);
         xassert(r == 0);
-        conf->url.regex = xstrdup(url_regex_string);
+        conf->url.regex = xstrdup(default_url_regex_string);
         xassert(conf->url.preg.re_nsub >= 1);
     }
 
@@ -3581,10 +3828,6 @@ config_load(struct config *conf, const char *conf_path,
 
     if (!config_override_apply(conf, overrides, errors_are_fatal))
         ret = !errors_are_fatal;
-
-    conf->colors.use_custom.selection =
-        conf->colors.selection_fg >> 24 == 0 &&
-        conf->colors.selection_bg >> 24 == 0;
 
     if (ret && conf->fonts[0].count == 0) {
         struct config_font font;
@@ -3766,10 +4009,12 @@ config_clone(const struct config *old)
     struct config *conf = xmalloc(sizeof(*conf));
     *conf = *old;
 
+    conf->conf_path = (old->conf_path ? xstrdup(old->conf_path) : NULL);
     conf->term = xstrdup(old->term);
     conf->shell = xstrdup(old->shell);
     conf->title = xstrdup(old->title);
     conf->app_id = xstrdup(old->app_id);
+    conf->toplevel_tag = xstrdup(old->toplevel_tag);
     conf->word_delimiters = xc32dup(old->word_delimiters);
     conf->scrollback.indicator.text = xc32dup(old->scrollback.indicator.text);
     conf->server_socket_path = xstrdup(old->server_socket_path);
@@ -3865,10 +4110,12 @@ UNITTEST
 void
 config_free(struct config *conf)
 {
+    free(conf->conf_path);
     free(conf->term);
     free(conf->shell);
     free(conf->title);
     free(conf->app_id);
+    free(conf->toplevel_tag);
     free(conf->word_delimiters);
     spawn_template_free(&conf->bell.command);
     free(conf->scrollback.indicator.text);
@@ -3936,9 +4183,10 @@ config_font_parse(const char *pattern, struct config_font *font)
          * both "size" and "pixelsize" being set, and we don't know
          * which one takes priority.
          */
+        FcConfig *fc_conf = FcConfigCreate();
         FcPattern *pat_copy = FcPatternDuplicate(pat);
         if (pat_copy == NULL ||
-            !FcConfigSubstitute(NULL, pat_copy, FcMatchPattern))
+            !FcConfigSubstitute(fc_conf, pat_copy, FcMatchPattern))
         {
             LOG_WARN("%s: failed to do config substitution", pattern);
         } else {
@@ -3947,6 +4195,7 @@ config_font_parse(const char *pattern, struct config_font *font)
         }
 
         FcPatternDestroy(pat_copy);
+        FcConfigDestroy(fc_conf);
 
         if (have_pt_size != FcResultMatch && have_px_size != FcResultMatch)
             pt_size = 8.0;
@@ -3955,7 +4204,25 @@ config_font_parse(const char *pattern, struct config_font *font)
     FcPatternRemove(pat, FC_SIZE, 0);
     FcPatternRemove(pat, FC_PIXEL_SIZE, 0);
 
-    char *stripped_pattern = (char *)FcNameUnparse(pat);
+    /* Only the family part, with '\', '-', ':' and ',' \-escaped */
+    FcChar8 *escaped_family = FcPatternFormat(
+        pat, (const FcChar8 *)"%{+family{%{family|escape(\\\\-:,)}}}");
+
+    /* Everything but the family, size and pixelsize */
+    FcChar8 *rest = FcPatternFormat(
+        pat, (const FcChar8 *)"%{-family,size,pixelsize{%{=unparse}}}");
+
+    char *stripped_pattern = NULL;
+    if (escaped_family == NULL || rest == NULL) {
+        free(escaped_family);
+        free(rest);
+        stripped_pattern = (char *)FcNameUnparse(pat);
+    } else {
+        stripped_pattern = xasprintf("%s%s", escaped_family, rest);
+        free(escaped_family);
+        free(rest);
+    }
+
     FcPatternDestroy(pat);
 
     LOG_DBG("%s: pt-size=%.2f, px-size=%d", stripped_pattern, pt_size, px_size);
@@ -4052,3 +4319,140 @@ conf_modifiers_to_mask(const struct seat *seat,
     return mods;
 }
 #endif
+
+
+static void UNUSED
+unittest_check_url_match(const char *url, const char *expected_match,
+                         regmatch_t match)
+{
+    const size_t mlen = match.rm_eo - match.rm_so;
+    const size_t start = &url[match.rm_so] - url;
+    //const size_t end = start + mlen;
+
+    if (mlen != strlen(expected_match) ||
+        memcmp(&url[start], expected_match, mlen) != 0)
+    {
+        printf("url: %s\n"
+               "  expected match: %s\n"
+               "  match:          %.*s\n",
+               url, expected_match, (int)mlen, &url[start]);
+        BUG("URL regex failure");
+    }
+}
+
+UNITTEST
+{
+    regex_t re;
+    int r = regcomp(&re, default_url_regex_string, REG_EXTENDED);
+    xassert(r == 0);
+    xassert(re.re_nsub >= 1);
+
+    const struct {
+        const char *url;
+        const char *expected_match;
+    } test_cases[] = {
+        {"https://www.foobar.com/[a](b)\"c\"'d'efg.html?foo=bar&bar=foo",
+         "https://www.foobar.com/[a](b)\"c\"'d'efg.html?foo=bar&bar=foo"},
+
+        /* Trailing quotes are not matched */
+        {"https://quote-at-the-end'",
+         "https://quote-at-the-end"},
+
+        {"https://quote-at-the-end\"",
+         "https://quote-at-the-end"},
+
+        /* That includes quoted URLs too */
+        {"'https://quote-at-the-end''",
+         "https://quote-at-the-end"},
+
+        {"\"https://quote-at-the-end\"\"",
+         "https://quote-at-the-end"},
+
+        /* Allow '-quotes in the middle */
+        {"https://unbalanced'not-at-the-end",
+         "https://unbalanced'not-at-the-end"},
+
+        /* But not "-quotes */
+        {"https://unbalanced\"not-at-the-end",
+         "https://unbalanced"},
+
+        /* "Balanced" quotes are allowed, at the end */
+        {"https://balanced-'quote'",
+         "https://balanced-'quote'"},
+
+        /* ... and in the middle */
+        {"https://balanced-'quote'-in-the-middle",
+         "https://balanced-'quote'-in-the-middle"},
+
+        /* Balanced "-quotes too */
+        {"https://balanced-\"quote\"",
+         "https://balanced-\"quote\""},
+
+        {"https://balanced-\"quote\"-in-the-middle",
+         "https://balanced-\"quote\"-in-the-middle"},
+
+        /* Quoted URLs should match the URL part, not the quotes */
+        {"'https://quoted-url'",
+         "https://quoted-url"},
+
+        /* Same with "-quotes */
+        {"\"https://quoted-url\"",
+         "https://quoted-url"},
+
+        {"\"https://quoted-url-with-'-inside\"",
+         "https://quoted-url-with-'-inside"},
+
+        {"'https://abc' foobar",
+         "https://abc"},
+
+        {"https://foo[bar",
+         "https://foo"},
+
+        {"https://foo[]bar",
+         "https://foo"},
+
+        {"https://foo[abc]",
+         "https://foo[abc]"},
+
+        {"https://foo[abc]bar",
+         "https://foo[abc]bar"},
+
+        {"https://foo(bar",
+         "https://foo"},
+
+        {"https://foo()bar",
+         "https://foo"},
+
+        {"https://foo(abc)",
+         "https://foo(abc)"},
+
+        {"https://foo(abc)bar",
+         "https://foo(abc)bar"},
+
+        {"https://foo{bar",
+         "https://foo"},
+
+        {"https://foo{}bar",
+         "https://foo"},
+
+        {"https://foo{abc}bar",
+         "https://foo"},
+    };
+
+    for (size_t i = 0; i < ALEN(test_cases); i++) {
+        const char *const url = test_cases[i].url;
+        const char *const expected_match = test_cases[i].expected_match;
+
+#if 0
+        printf("url:      %s\n", url);
+        printf("expecede: %s\n", expected_match);
+#endif
+
+        regmatch_t matches[re.re_nsub + 1];
+        int r UNUSED = regexec(&re, url, re.re_nsub + 1, matches, 0);
+        assert(r == 0);
+        unittest_check_url_match(url, expected_match, matches[1]);
+    }
+
+    regfree(&re);
+}

@@ -1,10 +1,8 @@
 # -*- conf -*-
 # Rosé Pine Moon
 
-[cursor]
-color=232136 e0def4
-
-[colors]
+[colors-dark]
+cursor=232136 e0def4
 background=232136
 foreground=e0def4
 

@@ -1,10 +1,11 @@
 # -*- conf -*-
 # Selenized light
 
-[cursor]
-color=fbf3db 00978a
+[main]
+initial-color-theme=light
 
-[colors]
+[colors-light]
+cursor=fbf3db 00978a
 background= fbf3db
 foreground= 53676d
 

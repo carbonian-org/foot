@@ -7,11 +7,10 @@ import statistics
 import struct
 import sys
 import termios
+from datetime import UTC, datetime
 
-from datetime import datetime
 
-
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('files', type=argparse.FileType('rb'), nargs='+')
     parser.add_argument('--iterations', type=int, default=20)
@@ -24,15 +23,15 @@ def main():
                     termios.TIOCGWINSZ,
                     struct.pack('HHHH', 0, 0, 0, 0)))
 
-    times = {name: [] for name in [f.name for f in args.files]}
+    times: dict[str, list[float]] = {name: [] for name in [f.name for f in args.files]}
 
     for f in args.files:
         bench_bytes = f.read()
 
-        for i in range(args.iterations):
-            start = datetime.now()
+        for _ in range(args.iterations):
+            start = datetime.now(tz=UTC)
             sys.stdout.buffer.write(bench_bytes)
-            stop = datetime.now()
+            stop = datetime.now(tz=UTC)
 
             times[f.name].append((stop - start).total_seconds())
 
@@ -48,4 +47,4 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    main()
