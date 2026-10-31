@@ -27,9 +27,6 @@
 /* The base64 payload of one picture (all its chunks) */
 #define MAX_PAYLOAD ((size_t)64 << 20)
 
-/* What the pictures kept for a=p may take, decoded; the oldest go first */
-#define MAX_STORED ((size_t)256 << 20)
-
 /*
  * The longest side of a picture, and of a placement, in pixels. A
  * constant: the sixel limits (term->sixel.max_*) are not used, as any
@@ -60,6 +57,7 @@ struct command {
 
 struct picture {
     unsigned id;
+    uint64_t seq;             /* when it was stored: the oldest go first */
     int width;
     int height;
     uint32_t *argb;           /* premultiplied a8r8g8b8 */
@@ -78,6 +76,8 @@ struct picture {
 };
 
 struct kitty_graphics {
+    struct terminal *term;
+
     bool chunking;
     struct command first;     /* the first chunk's keys */
     char *payload;
@@ -85,21 +85,35 @@ struct kitty_graphics {
     size_t size;
     bool too_big;
 
-    tll(struct picture) pictures;
-    size_t stored;            /* bytes the pictures take */
+    tll(struct picture) pictures;  /* the oldest first */
 };
+
+/*
+ * The pictures kept for a=p (and for placeholders) of all the terminals
+ * of the process (foot --server's windows) share one budget,
+ * tweak.kitty-graphics-max-stored-mb: past it the oldest picture goes,
+ * whichever terminal it belongs to. Only the main thread changes them.
+ */
+static tll(struct kitty_graphics *) stores;
+static size_t total_stored;
+static uint64_t next_seq;
 
 static struct kitty_graphics *
 state(struct terminal *term)
 {
-    if (term->kitty_graphics == NULL)
-        term->kitty_graphics = xcalloc(1, sizeof(*term->kitty_graphics));
+    if (term->kitty_graphics == NULL) {
+        struct kitty_graphics *k = xcalloc(1, sizeof(*k));
+        k->term = term;
+        tll_push_back(stores, k);
+        term->kitty_graphics = k;
+    }
     return term->kitty_graphics;
 }
 
 static size_t
 picture_bytes(const struct picture *pic)
 {
+    /* no overflow: both sides are at most MAX_SIDE */
     return (size_t)pic->width * pic->height * sizeof(uint32_t);
 }
 
@@ -108,6 +122,14 @@ picture_free(struct picture *pic)
 {
     free(pic->scaled_data);
     free(pic->argb);
+}
+
+/* Placeholders draw from the picture: they are drawn again when it changes */
+static void
+redraw_placeholders(struct terminal *term)
+{
+    term_damage_view(term);
+    render_refresh(term);
 }
 
 /* Forget a picture (id 0: all); true if one had placeholders to redraw */
@@ -119,13 +141,39 @@ forget(struct kitty_graphics *k, unsigned id)
     tll_foreach(k->pictures, it) {
         if (id == 0 || it->item.id == id) {
             redraw |= it->item.virtual_placement;
-            k->stored -= picture_bytes(&it->item);
+            total_stored -= picture_bytes(&it->item);
             picture_free(&it->item);
             tll_remove(k->pictures, it);
         }
     }
 
     return redraw;
+}
+
+/* Forget the oldest picture of all the terminals */
+static void
+evict_oldest(void)
+{
+    struct kitty_graphics *oldest = NULL;
+
+    tll_foreach(stores, it) {
+        struct kitty_graphics *k = it->item;
+        if (tll_length(k->pictures) > 0 &&
+            (oldest == NULL ||
+             tll_front(k->pictures).seq < tll_front(oldest->pictures).seq))
+        {
+            oldest = k;
+        }
+    }
+
+    if (oldest == NULL)
+        return;
+
+    struct picture pic = tll_pop_front(oldest->pictures);
+    total_stored -= picture_bytes(&pic);
+    if (pic.virtual_placement)
+        redraw_placeholders(oldest->term);
+    picture_free(&pic);
 }
 
 void
@@ -137,6 +185,12 @@ kitty_graphics_fini(struct terminal *term)
 
     forget(k, 0);
     free(k->payload);
+
+    tll_foreach(stores, it) {
+        if (it->item == k)
+            tll_remove(stores, it);
+    }
+
     free(k);
     term->kitty_graphics = NULL;
 }
@@ -248,10 +302,12 @@ size_mul(size_t *res, size_t a, size_t b, size_t c)
            !__builtin_mul_overflow(*res, c, res);
 }
 
+/* Past MAX_SIDE, or the pixel budget (tweak.kitty-graphics-max-pixels) */
 static bool
-too_large(const struct terminal *term, unsigned width, unsigned height)
+too_large(const struct terminal *term, uint64_t width, uint64_t height)
 {
-    return width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE;
+    return width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE ||
+        width * height > term->conf->tweak.kitty_graphics_max_pixels;
 }
 
 /* RGB or RGBA (sRGB) to premultiplied a8r8g8b8, in linear light when
@@ -485,22 +541,27 @@ scale_into(const struct picture *pic, int box_w, int box_h, bool *opaque)
  * The pixels to place: the picture as it is, or scaled into c x r
  * cells. With one of c and r the other follows the aspect ratio; with
  * both the picture is letterboxed. An error, or NULL with the pixels in
- * *pixels.
+ * *pixels; with 'take', the picture's own pixels when they fit as they are.
  */
 static const char *
 fitted(const struct terminal *term, const struct command *cmd,
-       const struct picture *pic, uint32_t **pixels, int *width, int *height,
-       bool *opaque)
+       struct picture *pic, bool take, uint32_t **pixels, int *width,
+       int *height, bool *opaque)
 {
     *pixels = NULL;
 
     if (cmd->cols == 0 && cmd->rows == 0) {
-        const size_t bytes = picture_bytes(pic);
-        uint32_t *copy = malloc(bytes);
-        if (copy == NULL)
-            return ERR_NOMEM;
-        memcpy(copy, pic->argb, bytes);
-        *pixels = copy;
+        if (take) {
+            *pixels = pic->argb;
+            pic->argb = NULL;
+        } else {
+            const size_t bytes = picture_bytes(pic);
+            uint32_t *copy = malloc(bytes);
+            if (copy == NULL)
+                return ERR_NOMEM;
+            memcpy(copy, pic->argb, bytes);
+            *pixels = copy;
+        }
         *width = pic->width;
         *height = pic->height;
         *opaque = pic->opaque;
@@ -523,8 +584,12 @@ fitted(const struct terminal *term, const struct command *cmd,
         box_h = (double)(cmd->rows * ch);
     }
 
-    if (!(box_w >= 0. && box_w <= MAX_SIDE && box_h >= 0. && box_h <= MAX_SIDE))
+    /* the upscale has the pictures' budget too */
+    if (!(box_w >= 0. && box_w <= MAX_SIDE && box_h >= 0. && box_h <= MAX_SIDE) ||
+        too_large(term, max(1, (int)box_w), max(1, (int)box_h)))
+    {
         return "EINVAL:the placement is too large";
+    }
 
     *width = max(1, (int)box_w);
     *height = max(1, (int)box_h);
@@ -539,7 +604,8 @@ fitted(const struct terminal *term, const struct command *cmd,
  * to the right of the picture on its last row, unless C=1.
  */
 static const char *
-place(struct terminal *term, const struct command *cmd, const struct picture *pic)
+place(struct terminal *term, const struct command *cmd, struct picture *pic,
+      bool take)
 {
     if (term->sixel.image.data != NULL)
         return "EBUSY:a sixel picture is being received";
@@ -547,7 +613,7 @@ place(struct terminal *term, const struct command *cmd, const struct picture *pi
     uint32_t *pixels;
     int width, height;
     bool opaque;
-    const char *err = fitted(term, cmd, pic, &pixels, &width, &height, &opaque);
+    const char *err = fitted(term, cmd, pic, take, &pixels, &width, &height, &opaque);
     if (err != NULL)
         return err;
 
@@ -584,18 +650,28 @@ place(struct terminal *term, const struct command *cmd, const struct picture *pi
     return NULL;
 }
 
-static void
-keep(struct kitty_graphics *k, struct picture pic)
+/* Store the picture (it replaces one with its id), making room under the
+ * shared budget; false (and the picture freed) if it alone is larger */
+static bool
+keep(struct terminal *term, struct kitty_graphics *k, struct picture pic)
 {
-    forget(k, pic.id);
-    tll_push_back(k->pictures, pic);
-    k->stored += picture_bytes(&pic);
+    const size_t budget = term->conf->tweak.kitty_graphics_max_stored;
+    const size_t bytes = picture_bytes(&pic);
 
-    while (k->stored > MAX_STORED && tll_length(k->pictures) > 1) {
-        struct picture old = tll_pop_front(k->pictures);
-        k->stored -= picture_bytes(&old);
-        picture_free(&old);
+    forget(k, pic.id);
+
+    if (bytes > budget) {
+        picture_free(&pic);
+        return false;
     }
+
+    while (total_stored > budget - bytes)
+        evict_oldest();
+
+    pic.seq = next_seq++;
+    tll_push_back(k->pictures, pic);
+    total_stored += bytes;
+    return true;
 }
 
 static struct picture *
@@ -606,14 +682,6 @@ find(struct kitty_graphics *k, unsigned id)
             return &it->item;
     }
     return NULL;
-}
-
-/* Placeholders draw from the picture: they are drawn again when it changes */
-static void
-redraw_placeholders(struct terminal *term)
-{
-    term_damage_view(term);
-    render_refresh(term);
 }
 
 /* A virtual placement (U=1): no drawing at the cursor; unicode
@@ -670,7 +738,7 @@ execute(struct terminal *term, struct kitty_graphics *k,
             reply(term, cmd, "OK");
             return;
         }
-        const char *err = place(term, cmd, pic);
+        const char *err = place(term, cmd, pic, false);
         reply(term, cmd, err != NULL ? err : "OK");
         return;
     }
@@ -712,8 +780,10 @@ execute(struct terminal *term, struct kitty_graphics *k,
 
         if (virtual)
             place_virtual(term, cmd, &pic);
-        else if (cmd->action == 'T')
-            err = place(term, cmd, &pic);
+        else if (cmd->action == 'T') {
+            /* a picture that is not kept gives its pixels away */
+            err = place(term, cmd, &pic, cmd->id == 0);
+        }
 
         /* a picture sent again under the same id keeps its virtual
          * placement, and its placeholders are drawn again */
@@ -728,7 +798,8 @@ execute(struct terminal *term, struct kitty_graphics *k,
                     pic.vrows = old->vrows;
                 }
             }
-            keep(k, pic);
+            if (!keep(term, k, pic) && err == NULL && (virtual || cmd->action == 't'))
+                err = "ENOSPC:the picture is larger than the storage quota";
         } else
             picture_free(&pic);
 

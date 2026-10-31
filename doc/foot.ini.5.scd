@@ -1959,6 +1959,22 @@ any of these options.
 	placeholders (the underline colour), files and shared memory as the
 	medium, animation. Default: _no_
 
+*kitty-graphics-max-pixels*
+	The largest kitty graphics picture, in pixels (width times height),
+	both as sent and as placed (scaled into _c_ x _r_ cells); no side
+	may exceed 10000 pixels either. A larger one is refused with an
+	error reply. The sixel geometry set with XTSMGRAPHICS does not
+	change it. Default: _16777216_ (4096x4096, more than a 4K or a 5K
+	screen; 64 MiB of pixels).
+
+*kitty-graphics-max-stored-mb*
+	The memory, in MiB, that the kitty graphics pictures kept for later
+	placements (_a=t_, pictures with an id, virtual placements) may
+	take, decoded. It is shared by all the windows of a *foot --server*
+	process: past it, the oldest picture of any window is forgotten.
+	Pictures already placed on the screen do not count; they are kept as
+	sixel images are. Default: _64_.
+
 *bold-text-in-bright-amount*
 	Amount by which bold fonts are brightened when
 	*bold-text-in-bright* is set to *yes* (the *palette-based* variant

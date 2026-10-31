@@ -402,6 +402,8 @@ struct config {
         bool font_monospace_warn;
         bool sixel;
         bool kitty_graphics;  /* Carbonian: the kitty graphics protocol (kitty-graphics.c) */
+        uint32_t kitty_graphics_max_pixels;   /* per picture and per placement */
+        size_t kitty_graphics_max_stored;     /* bytes, shared by foot --server's terminals */
         enum { SHM_8_BIT, SHM_10_BIT } surface_bit_depth;
     } tweak;
 

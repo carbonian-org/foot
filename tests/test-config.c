@@ -1385,6 +1385,25 @@ test_section_tweak(void)
                 &conf.tweak.max_shm_pool_size);
 #endif
 
+    test_boolean(&ctx, &parse_section_tweak, "kitty-graphics",
+                 &conf.tweak.kitty_graphics);
+
+    /* not test_uint32(): 0 is refused, and the size is in MiB */
+    ctx.key = "kitty-graphics-max-pixels";
+    ctx.value = "1000000";
+    if (!parse_section_tweak(&ctx) || conf.tweak.kitty_graphics_max_pixels != 1000000)
+        BUG("[tweak].kitty-graphics-max-pixels=1000000: not parsed");
+    ctx.value = "0";
+    if (parse_section_tweak(&ctx))
+        BUG("[tweak].kitty-graphics-max-pixels=0: did not fail to parse as expected");
+    ctx.key = "kitty-graphics-max-stored-mb";
+    ctx.value = "16";
+    if (!parse_section_tweak(&ctx) || conf.tweak.kitty_graphics_max_stored != 16u << 20)
+        BUG("[tweak].kitty-graphics-max-stored-mb=16: not parsed");
+    ctx.value = "abc";
+    if (parse_section_tweak(&ctx))
+        BUG("[tweak].kitty-graphics-max-stored-mb=abc: did not fail to parse as expected");
+
     config_free(&conf);
 }
 

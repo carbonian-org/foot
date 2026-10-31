@@ -2776,6 +2776,27 @@ parse_section_tweak(struct context *ctx)
     else if (streq(key, "kitty-graphics"))
         return value_to_bool(ctx, &conf->tweak.kitty_graphics);
 
+    else if (streq(key, "kitty-graphics-max-pixels")) {
+        uint32_t pixels;
+        if (!value_to_uint32(ctx, 10, &pixels))
+            return false;
+        if (pixels == 0) {
+            LOG_CONTEXTUAL_ERR("must be at least 1");
+            return false;
+        }
+        conf->tweak.kitty_graphics_max_pixels = pixels;
+        return true;
+    }
+
+    else if (streq(key, "kitty-graphics-max-stored-mb")) {
+        uint32_t mb;
+        if (!value_to_uint32(ctx, 10, &mb))
+            return false;
+        conf->tweak.kitty_graphics_max_stored =
+            (size_t)min((uint64_t)mb << 20, (uint64_t)SIZE_MAX);
+        return true;
+    }
+
     else if (streq(key, "bold-text-in-bright-amount"))
         return value_to_float(ctx, &conf->bold_in_bright.amount);
 
@@ -3432,6 +3453,8 @@ config_load(struct config *conf, const char *conf_path,
             .font_monospace_warn = true,
             .sixel = true,
             .kitty_graphics = false,
+            .kitty_graphics_max_pixels = 4096 * 4096,
+            .kitty_graphics_max_stored = 64 << 20,
             .surface_bit_depth = 8,
         },
 
