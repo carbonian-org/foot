@@ -82,9 +82,15 @@ struct picture {
     /* The picture fitted into vcols x vrows cells of the cell size it was
      * made for; made when a placeholder is first drawn. Only the pixels
      * are shared: each render worker wraps them in a pixman image of its
-     * own, as pixman images are not safe to use from several threads */
+     * own, as pixman images are not safe to use from several threads.
+     * scaled_failed: it could not be made for that cell size */
     uint32_t *scaled_data;
     int scaled_cell_width, scaled_cell_height;
+    bool scaled_failed;
+
+    /* Bytes the scaled copy takes at the cell size of the placement; it
+     * counts in the stored budget with the picture's own pixels */
+    size_t reserved;
 };
 
 struct kitty_graphics {
@@ -127,11 +133,20 @@ state(struct terminal *term)
     return term->kitty_graphics;
 }
 
+/* The bytes of the picture's own pixels (argb) */
+static size_t
+pixel_bytes(const struct picture *pic)
+{
+    /* no overflow, even in 32 bits: both sides are at most MAX_SIDE */
+    return (size_t)pic->width * pic->height * sizeof(uint32_t);
+}
+
+/* What the picture counts for in the stored budget: its pixels, and its
+ * placeholders' scaled copy. At most 400 MB each, so no overflow */
 static size_t
 picture_bytes(const struct picture *pic)
 {
-    /* no overflow: both sides are at most MAX_SIDE */
-    return (size_t)pic->width * pic->height * sizeof(uint32_t);
+    return pixel_bytes(pic) + pic->reserved;
 }
 
 static void
@@ -580,7 +595,7 @@ fitted(const struct terminal *term, const struct command *cmd,
             *pixels = pic->argb;
             pic->argb = NULL;
         } else {
-            const size_t bytes = picture_bytes(pic);
+            const size_t bytes = pixel_bytes(pic);
             uint32_t *copy = malloc(bytes);
             if (copy == NULL)
                 return ERR_NOMEM;
@@ -724,30 +739,79 @@ find(struct kitty_graphics *k, unsigned id)
     return NULL;
 }
 
-/* A virtual placement (U=1): no drawing at the cursor; unicode
+/* Take a stored picture out of the store, without freeing it */
+static struct picture
+take_out(struct kitty_graphics *k, unsigned id)
+{
+    struct picture pic = {0};
+
+    tll_foreach(k->pictures, it) {
+        if (it->item.id == id) {
+            pic = it->item;
+            total_stored -= picture_bytes(&pic);
+            tll_remove(k->pictures, it);
+            break;
+        }
+    }
+
+    return pic;
+}
+
+/*
+ * A virtual placement (U=1): no drawing at the cursor; unicode
  * placeholders (U+10EEEE) in the text show the picture, fitted into
- * c x r cells (by default the cells the picture covers at its size) */
+ * c x r cells (by default the cells the picture covers at its size).
+ *
+ * The cells, and the bytes of the scaled copy the placeholders draw from
+ * (at the current cell size); an error if that copy would be past
+ * MAX_SIDE or the pixel budget. c and r are the sender's: computed in
+ * doubles, checked before they become integers.
+ */
+static const char *
+virtual_size(const struct terminal *term, const struct picture *pic,
+             unsigned cols, unsigned rows,
+             unsigned *vcols, unsigned *vrows, size_t *reserved)
+{
+    const double cw = term->cell_width, ch = term->cell_height;
+    const double pw = pic->width, ph = pic->height;
+    double c = cols, r = rows;
+
+    if (cols == 0 && rows == 0) {
+        c = (double)((pic->width + term->cell_width - 1) / term->cell_width);
+        r = (double)((pic->height + term->cell_height - 1) / term->cell_height);
+    } else if (cols == 0)
+        c = pw * r * ch / (ph * cw) + 0.5;
+    else if (rows == 0)
+        r = ph * c * cw / (pw * ch) + 0.5;
+
+    if (!(c * cw <= MAX_SIDE && r * ch <= MAX_SIDE))
+        return "EINVAL:the placement is too large";
+
+    *vcols = max(1u, (unsigned)c);
+    *vrows = max(1u, (unsigned)r);
+
+    const uint64_t box_w = (uint64_t)*vcols * term->cell_width;
+    const uint64_t box_h = (uint64_t)*vrows * term->cell_height;
+
+    if (too_large(term, box_w, box_h))
+        return "EINVAL:the placement is too large";
+
+    *reserved = box_w * box_h * sizeof(uint32_t);
+    return NULL;
+}
+
 static void
-place_virtual(struct terminal *term, const struct command *cmd, struct picture *pic)
+set_virtual(struct picture *pic, unsigned vcols, unsigned vrows, size_t reserved)
 {
     pic->virtual_placement = true;
-    pic->vcols = cmd->cols;
-    pic->vrows = cmd->rows;
-
-    if (pic->vcols == 0 && pic->vrows == 0) {
-        pic->vcols = (pic->width + term->cell_width - 1) / term->cell_width;
-        pic->vrows = (pic->height + term->cell_height - 1) / term->cell_height;
-    } else if (pic->vcols == 0) {
-        pic->vcols = max(1, (int)((double)pic->width * pic->vrows * term->cell_height /
-                                  ((double)pic->height * term->cell_width) + 0.5));
-    } else if (pic->vrows == 0) {
-        pic->vrows = max(1, (int)((double)pic->height * pic->vcols * term->cell_width /
-                                  ((double)pic->width * term->cell_height) + 0.5));
-    }
+    pic->vcols = vcols;
+    pic->vrows = vrows;
+    pic->reserved = reserved;
 
     /* the scaled copy is made again for the new box */
     free(pic->scaled_data);
     pic->scaled_data = NULL;
+    pic->scaled_failed = false;
 }
 
 static void
@@ -755,7 +819,7 @@ execute(struct terminal *term, struct kitty_graphics *k,
         const struct command *cmd, const uint8_t *data, size_t len)
 {
     switch (cmd->action) {
-    case 'd':
+    case 'd': {
         /* delete the stored pictures (what is on screen stays: phase 3) */
         bool redraw = false;
         if (cmd->delete_what == '\0' || cmd->delete_what == 'a' || cmd->delete_what == 'A')
@@ -765,17 +829,30 @@ execute(struct terminal *term, struct kitty_graphics *k,
         if (redraw)
             redraw_placeholders(term);
         return;
+    }
 
     case 'p': {
-        struct picture *pic = find(k, cmd->id);
-        if (cmd->id == 0 || pic == NULL) {
+        struct picture *pic = cmd->id != 0 ? find(k, cmd->id) : NULL;
+        if (pic == NULL) {
             reply(term, cmd, "ENOENT:no such picture");
             return;
         }
         if (cmd->unicode) {
-            place_virtual(term, cmd, pic);
-            redraw_placeholders(term);
-            reply(term, cmd, "OK");
+            unsigned vcols, vrows;
+            size_t reserved;
+            const char *err = virtual_size(
+                term, pic, cmd->cols, cmd->rows, &vcols, &vrows, &reserved);
+
+            if (err == NULL) {
+                /* its size in the budget changes: it is stored again */
+                struct picture moved = take_out(k, cmd->id);
+                set_virtual(&moved, vcols, vrows, reserved);
+                if (!keep(term, k, moved))
+                    err = "ENOSPC:the picture is larger than the storage quota";
+                redraw_placeholders(term);
+            }
+
+            reply(term, cmd, err != NULL ? err : "OK");
             return;
         }
         const char *err = place(term, cmd, pic, false);
@@ -818,24 +895,36 @@ execute(struct terminal *term, struct kitty_graphics *k,
 
         const bool virtual = cmd->action == 'T' && cmd->unicode;
 
-        if (virtual)
-            place_virtual(term, cmd, &pic);
-        else if (cmd->action == 'T') {
+        if (virtual) {
+            unsigned vcols, vrows;
+            size_t reserved;
+            err = virtual_size(term, &pic, cmd->cols, cmd->rows, &vcols, &vrows, &reserved);
+            if (err != NULL) {
+                picture_free(&pic);
+                reply(term, cmd, err);
+                return;
+            }
+            set_virtual(&pic, vcols, vrows, reserved);
+        } else if (cmd->action == 'T') {
             /* a picture that is not kept gives its pixels away */
             err = place(term, cmd, &pic, cmd->id == 0);
         }
 
         /* a picture sent again under the same id keeps its virtual
-         * placement, and its placeholders are drawn again */
+         * placement (if it still fits the budget), and its placeholders
+         * are drawn again */
         bool redraw = virtual;
         if (cmd->id != 0) {
             const struct picture *old = find(k, cmd->id);
             if (old != NULL && old->virtual_placement) {
                 redraw = true;
-                if (!virtual) {
-                    pic.virtual_placement = true;
-                    pic.vcols = old->vcols;
-                    pic.vrows = old->vrows;
+                unsigned vcols, vrows;
+                size_t reserved;
+                if (!virtual &&
+                    virtual_size(term, &pic, old->vcols, old->vrows,
+                                 &vcols, &vrows, &reserved) == NULL)
+                {
+                    set_virtual(&pic, vcols, vrows, reserved);
                 }
             }
             if (!keep(term, k, pic) && err == NULL && (virtual || cmd->action == 't'))
@@ -1164,29 +1253,35 @@ kitty_graphics_draw_placeholder(struct terminal *term, pixman_image_t *pix,
     int prow, pcol;
     resolve(term, row, col, &id, &prow, &pcol);
 
-    struct picture *pic = find(k, id);
+    struct picture *pic = id != 0 ? find(k, id) : NULL;
     if (pic == NULL || !pic->virtual_placement ||
-        prow >= (int)pic->vrows || pcol >= (int)pic->vcols)
+        (unsigned)prow >= pic->vrows || (unsigned)pcol >= pic->vcols)
     {
         return;
     }
 
     const int cw = term->cell_width, ch = term->cell_height;
 
-    if ((uint64_t)pic->vcols * cw > MAX_SIDE || (uint64_t)pic->vrows * ch > MAX_SIDE)
+    /* the cell size may have grown since the placement was made (its
+     * budget was checked then): past the budget, nothing is drawn */
+    const uint64_t box_w64 = (uint64_t)pic->vcols * cw;
+    const uint64_t box_h64 = (uint64_t)pic->vrows * ch;
+    if (too_large(term, box_w64, box_h64))
         return;
 
-    const int box_w = pic->vcols * cw, box_h = pic->vrows * ch;
+    const int box_w = box_w64, box_h = box_h64;
 
     /* render workers draw cells in parallel: the first one makes the
-     * scaled pixels, under the lock the box drawing glyphs use */
+     * scaled pixels, under the lock the box drawing glyphs use. If they
+     * cannot be made, no worker tries again until the cell size changes */
     mtx_lock(&term->render.workers.lock);
-    if (pic->scaled_data == NULL ||
-        pic->scaled_cell_width != cw || pic->scaled_cell_height != ch)
+    if (pic->scaled_cell_width != cw || pic->scaled_cell_height != ch ||
+        (pic->scaled_data == NULL && !pic->scaled_failed))
     {
         free(pic->scaled_data);
         bool opaque;
         pic->scaled_data = scale_into(pic, box_w, box_h, &opaque);
+        pic->scaled_failed = pic->scaled_data == NULL;
         pic->scaled_cell_width = cw;
         pic->scaled_cell_height = ch;
     }
