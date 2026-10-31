@@ -1,3 +1,11 @@
+foot (1.28.0+carbonian3) unstable; urgency=medium
+
+  * Builds on amd64 again: the PGO helper (pgo/pgo.c), which links
+    terminal.c without render.c, gets a render_is_suspended() stub; the
+    amd64 build of +carbonian2 failed to link it. No other change.
+
+ -- Carbonian Build <carbonian@localhost>  Sat, 31 Oct 2026 16:50:00 -0300
+
 foot (1.28.0+carbonian2) unstable; urgency=medium
 
   * Suspended windows cost almost nothing. While the compositor sets
