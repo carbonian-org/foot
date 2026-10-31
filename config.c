@@ -3465,7 +3465,8 @@ config_load(struct config *conf, const char *conf_path,
             .sixel = true,
             .kitty_graphics = false,
             .kitty_graphics_max_pixels = 4096 * 4096,
-            .kitty_graphics_max_stored = 64 << 20,
+            /* 64-bit builds have the memory; a 32-bit one may be a 1 GB Pi 2 */
+            .kitty_graphics_max_stored = sizeof(size_t) >= 8 ? (size_t)512 << 20 : (size_t)64 << 20,
             .surface_bit_depth = 8,
         },
 

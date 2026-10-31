@@ -1973,7 +1973,8 @@ any of these options.
 	take, decoded. It is shared by all the windows of a *foot --server*
 	process: past it, the oldest picture of any window is forgotten.
 	Pictures already placed on the screen do not count; they are kept as
-	sixel images are. Default: _64_.
+	sixel images are. Default: _512_ on 64-bit builds, _64_ on 32-bit
+	builds (such as armhf, where a Raspberry Pi 2 has 1 GB).
 
 *bold-text-in-bright-amount*
 	Amount by which bold fonts are brightened when

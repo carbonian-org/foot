@@ -9,8 +9,9 @@ foot (1.21.0+carbonian2) unstable; urgency=medium
       the sender sizes are allocated without aborting (ENOMEM replies).
     - A pixel budget, tweak.kitty-graphics-max-pixels (16777216), for
       pictures and for placements, c/r upscales included; the kept
-      pictures share tweak.kitty-graphics-max-stored-mb (64) across all
-      the windows of a foot --server process (M1, L4).
+      pictures share tweak.kitty-graphics-max-stored-mb (512 on 64-bit
+      builds, 64 on 32-bit ones such as armhf) across all the windows of
+      a foot --server process (M1, L4).
     - With the tweak off, APC is parsed exactly as upstream (C1 controls
       end it); with it on, only APC G strings are kept, at most 4 MiB
       (M2).
