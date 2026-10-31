@@ -1,3 +1,25 @@
+foot (1.28.0+carbonian2) unstable; urgency=medium
+
+  * Suspended windows cost almost nothing. While the compositor sets
+    xdg_toplevel's suspended state (carbonian-shell 0.24.68 sets it on a
+    hidden panel), foot renders nothing: the PTY is still read and the
+    grid still updated, so the client never blocks, but no delayed-render
+    timer is armed and no frame is drawn. The spare shm buffers are
+    released on suspend (the last rendered one is kept). When the state
+    is cleared, a pending frame callback is dropped and the frame is
+    rendered at once. A window that has not drawn its first frame is
+    never held back. In a headless shell, a hidden panel printing ten
+    lines a second went from 19 to 9 wakeups/s, with 0 commits, and
+    showed the current content within 13 ms of opening.
+  * Small frames on the main thread: [tweak] render-workers-min-rows
+    (default 8). A frame with fewer dirty rows is rendered as with
+    workers=0, without waking every render worker for a status line or a
+    clock; bigger frames still use the workers. 0 is upstream's
+    behaviour.
+  * tests: test-config covers render-workers-min-rows.
+
+ -- Carbonian Build <carbonian@localhost>  Sat, 31 Oct 2026 16:45:00 -0300
+
 foot (1.28.0+carbonian1) unstable; urgency=medium
 
   * The fork follows upstream's latest release: rebased from 1.21.0 onto
