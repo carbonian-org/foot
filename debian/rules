@@ -23,7 +23,10 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all optimize=-lto
 override_dh_auto_configure:
 
 override_dh_auto_build:
-	./pgo/pgo.sh partial . build --prefix=/usr --wrap-mode=nodownload -Dterminfo-base-name=foot-extra
+	./pgo/pgo.sh partial . build --prefix=/usr --wrap-mode=nodownload -Dterminfo-base-name=foot-extra -Dkitty-graphics=enabled
+else
+override_dh_auto_configure:
+	dh_auto_configure -- -Dkitty-graphics=enabled
 endif
 
 execute_after_dh_auto_install:
