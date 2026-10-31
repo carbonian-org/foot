@@ -1,3 +1,16 @@
+foot (1.28.0+carbonian4) unstable; urgency=medium
+
+  * While suspended, every shm buffer the compositor has released is
+    freed, the last rendered one too (a GPU compositor shows its own
+    texture copy); one it still holds is kept, and the next frame is a
+    full repaint. On the Raspberry Pi 2 a hidden panel kept exactly one
+    buffer (the compositor copies and releases it), so only this frees
+    its memory: about 12 MB of shm for six hidden panels.
+  * A resize while suspended no longer renders (whether the window has
+    rendered is its own flag now, not last_buf).
+
+ -- Carbonian Build <carbonian@localhost>  Sat, 31 Oct 2026 16:40:00 -0300
+
 foot (1.28.0+carbonian3) unstable; urgency=medium
 
   * Builds on amd64 again: the PGO helper (pgo/pgo.c), which links
