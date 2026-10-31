@@ -3516,6 +3516,7 @@ grid_render(struct terminal *term)
     term->render.last_buf = buf;
     shm_addref(buf);
     buf->age = 0;
+    term->render.has_rendered = true;
 
 
     tll_foreach(term->grid->scroll_damage, it) {
@@ -5462,9 +5463,11 @@ render_refresh(struct terminal *term)
  *
  * While suspended nothing is rendered: the PTY is still read and the grid
  * still updated (the client must never block), but no delayed-render
- * timer is armed and no frame is drawn; the refresh flags stay set. The
- * spare shm buffers are released, the last rendered one is kept (the
- * compositor shows it, and the next frame only repaints what changed).
+ * timer is armed and no frame is drawn; the refresh flags stay set. Every
+ * shm buffer the compositor has released is freed, the last rendered one
+ * too (a GPU compositor keeps its own copy as a texture, and shows that);
+ * one it still holds (pixman) is kept. The next frame is then a full
+ * repaint into a new buffer.
  * A window that has not rendered its first frame yet is never held back.
  *
  * When the state is cleared, a frame callback still pending (the
@@ -5474,7 +5477,7 @@ render_refresh(struct terminal *term)
 bool
 render_is_suspended(const struct terminal *term)
 {
-    return term->window->is_suspended && term->render.last_buf != NULL;
+    return term->window->is_suspended && term->render.has_rendered;
 }
 
 void
@@ -5495,6 +5498,12 @@ render_set_suspended(struct terminal *term, bool suspended)
         }
 
         render_wait_for_preapply_damage(term);
+        if (term->render.last_buf != NULL &&
+            !shm_is_busy(term->render.last_buf))
+        {
+            shm_unref(term->render.last_buf);
+            term->render.last_buf = NULL;
+        }
         shm_purge_spare(term->render.chains.grid, term->render.last_buf);
         return;
     }

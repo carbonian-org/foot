@@ -726,6 +726,7 @@ struct terminal {
         } last_cursor;
 
         struct buffer *last_buf;     /* Buffer we rendered to last time */
+        bool has_rendered;           /* Carbonian: a frame was committed (see render_is_suspended) */
         size_t frames_since_last_immediate_release;
         bool preapply_last_frame_damage;
 

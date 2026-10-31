@@ -977,6 +977,12 @@ shm_purge_spare(struct buffer_chain *chain, const struct buffer *keep)
     }
 }
 
+bool
+shm_is_busy(const struct buffer *_buf)
+{
+    return ((const struct buffer_private *)_buf)->busy;
+}
+
 void
 shm_addref(struct buffer *_buf)
 {
